@@ -74,9 +74,39 @@ pub(super) fn write(
     path: &Path,
 ) -> Result<BeamSummary, String> {
     let channels = plan(p)?;
+    let samples = (0..recording.frames).map(|t| {
+        let mut y = 0.0;
+        for (i, ch) in channels.iter().enumerate() {
+            let Some(n) = t.checked_sub(ch.delay as usize) else {
+                continue;
+            };
+            let mut sample = 0.0;
+            for (k, &h) in ch.filter.iter().take(n + 1).enumerate() {
+                sample += h * recording.data[(n - k) * channels.len() + i] as f64;
+            }
+            y += sample * ch.gain;
+        }
+        y
+    });
+    let clipped_samples = write_pcm(p.sample_rate_hz, path, samples)?;
+    Ok(BeamSummary {
+        azimuth_deg: p.azimuth_deg,
+        elevation_deg: p.elevation_deg,
+        focus_mm: p.focus_mm,
+        delays_samples: channels.iter().map(|c| c.delay).collect(),
+        fir_latency_samples: CENTER,
+        clipped_samples,
+    })
+}
+
+pub(super) fn write_pcm(
+    sample_rate: u32,
+    path: &Path,
+    samples: impl Iterator<Item = f64>,
+) -> Result<usize, String> {
     let spec = WavSpec {
         channels: 1,
-        sample_rate: p.sample_rate_hz,
+        sample_rate,
         bits_per_sample: 16,
         sample_format: SampleFormat::Int,
     };
@@ -88,18 +118,7 @@ pub(super) fn write(
     let mut clipped_samples = 0;
     let result = (|| -> hound::Result<()> {
         let mut stream = WavWriter::new(BufWriter::new(file), spec)?;
-        for t in 0..recording.frames {
-            let mut y = 0.0;
-            for (i, ch) in channels.iter().enumerate() {
-                let Some(n) = t.checked_sub(ch.delay as usize) else {
-                    continue;
-                };
-                let mut sample = 0.0;
-                for (k, &h) in ch.filter.iter().take(n + 1).enumerate() {
-                    sample += h * recording.data[(n - k) * channels.len() + i] as f64;
-                }
-                y += sample * ch.gain;
-            }
+        for y in samples {
             let code = (y * 32768.).round();
             if code < i16::MIN as f64 || code > i16::MAX as f64 {
                 clipped_samples += 1;
@@ -113,14 +132,7 @@ pub(super) fn write(
         let _ = std::fs::remove_file(path);
         return Err(format!("输出 WAV 失败 · {e}"));
     }
-    Ok(BeamSummary {
-        azimuth_deg: p.azimuth_deg,
-        elevation_deg: p.elevation_deg,
-        focus_mm: p.focus_mm,
-        delays_samples: channels.iter().map(|c| c.delay).collect(),
-        fir_latency_samples: CENTER,
-        clipped_samples,
-    })
+    Ok(clipped_samples)
 }
 
 /// Export the same filter as the offline beamformer. No project strings are

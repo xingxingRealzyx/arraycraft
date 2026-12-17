@@ -95,12 +95,18 @@ pub struct Design {
     pub project: Project,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub microphone: Option<Profile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pcb: Option<crate::pcb::Source>,
 }
 
 #[derive(Serialize)]
 pub struct Evaluation<'a> {
     #[serde(flatten)]
     pub report: Report,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pcb_matches: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pcb: Option<&'a crate::pcb::Source>,
     pub microphone: Option<&'a Profile>,
     pub common_response: Option<Calibration>,
 }
@@ -113,6 +119,9 @@ impl Design {
                 return Err("工程阵元与绑定型号的指向性不同，请先解除型号绑定".into());
             }
         }
+        if let Some(source) = &self.pcb {
+            source.matches(self)?;
+        }
         validate(&self.project)
     }
     pub fn bind(&mut self, m: Profile) -> Result<(), String> {
@@ -121,6 +130,7 @@ impl Design {
             e.axis = m.axis;
             e.pattern.clone_from(&m.pattern);
         }
+        self.pcb = None;
         self.microphone = Some(m);
         Ok(())
     }
@@ -147,7 +157,10 @@ impl Design {
         {
             report.warnings.push("使用估算模型，未依据实测校准".into());
         }
+        let pcb_matches = self.pcb.as_ref().map(|p| p.matches(self)).transpose()?;
         Ok(Evaluation {
+            pcb_matches,
+            pcb: self.pcb.as_ref(),
             report,
             microphone: self.microphone.as_ref(),
             common_response,

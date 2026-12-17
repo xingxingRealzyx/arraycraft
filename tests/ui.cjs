@@ -10,8 +10,9 @@ const { chromium } = require('playwright')
 const root = path.resolve(__dirname, '..')
 const cli = path.join(root, 'target/release/arraycraft')
 const dir = fs.mkdtempSync('/tmp/arraycraft-ui-')
-const wav = path.join(dir, 'chirp.wav')
+let wav = path.join(dir, 'chirp.wav')
 const out = path.join(dir, 'mono.wav')
+const adaptive = path.join(dir, 'MVDR.wav')
 const fixture = JSON.parse(fs.readFileSync(path.join(root, 'examples/six-mic.arraycraft'), 'utf8'))
 const profile = {
   format: 'craft.microphone/1',
@@ -31,8 +32,8 @@ const profile = {
   ],
 }
 
-// Plane wave from 37 degrees. Evaluate its continuous waveform at each acoustic port.
-function recording() {
+// Plane wave from 37 degrees, or directly overhead for the vertical line.
+function recording(design = fixture) {
   const frames = 8192,
     channels = fixture.elements.length,
     rate = 48000,
@@ -50,8 +51,8 @@ function recording() {
   b.writeUInt16LE(16, 34)
   b.write('data', 36)
   b.writeUInt32LE(b.length - 44, 40)
-  fixture.elements.forEach(({ position_mm: [x, y] }, i) => {
-    const ahead = (x * Math.cos(angle) + y * Math.sin(angle)) / 343000
+  design.elements.forEach(({ position_mm: [x, y, z] }, i) => {
+    const ahead = (design.elevation_deg === 90 ? z : x * Math.cos(angle) + y * Math.sin(angle)) / 343000
     for (let n = 0; n < frames; n++) {
       const t = n / rate + ahead
       const sample = 0.6 * Math.sin(2 * Math.PI * t * (500 + (3250 * rate * t) / frames))
@@ -63,7 +64,29 @@ function recording() {
 
 const files = new Map(),
   failures = []
-let project, report, location, beam
+let project, report, location, beam, recordingId, cancelAudio = false
+let calibration, inspectedStamp, holdCalibration
+let spatialReport, adaptiveReport, holdSpectrum, cancelSpatial = false
+const board = {
+  format: 'pcbcraft.array-placements/1',
+  board_sha256: '3'.repeat(64),
+  revision: 8,
+  thickness_nm: 1600000,
+  library_sha256: profile.library_sha256,
+  library_revision: profile.library_revision,
+  part_id: profile.part_id,
+  mpn: profile.mpn,
+  dnp: ['MIC7'],
+  placements: [4, 2, 6, 3, 1, 5].map((n) => ({
+    reference: 'MIC' + n,
+    side: n > 4 ? 'bottom' : 'top',
+    rotation_deg: 60 * (n - 1),
+    model_key: '4'.repeat(64),
+    origin_nm: fixture.elements[n - 1].position_mm.slice(0, 2).map((x) => Math.round(x * 1e6)),
+  })),
+}
+let pcbFile = JSON.stringify(board)
+const pcbRequests = []
 
 function bridge({ id, action, text, kind }) {
   const success = (value, name = '') => ({ id, ok: true, text: value, name, canceled: false })
@@ -78,13 +101,39 @@ function bridge({ id, action, text, kind }) {
   }
   if (action === 'open') return success(files.get('project'), 'demo.arraycraft')
   if (action === 'model') return success(JSON.stringify(profile), 'demo.json')
+  if (action === 'pcb-file') return pcbFile ? success(pcbFile, 'ring-06.json') : { id, ok: false, canceled: true }
+  if (action === 'pcb') pcbRequests.push(text)
+  const spatial = action === 'spectrum' || action === 'mvdr-beam'
+  if (spatial || action === 'calibrate' || action === 'check-recording') {
+    assert.equal(JSON.parse(kind).id, recordingId)
+    if (fs.statSync(wav).mtimeMs !== inspectedStamp)
+      return { id, ok: false, text: '录音已更改，请重新选择 WAV。' }
+    if (action === 'check-recording') return success('')
+  }
   assert(
-    ['example', 'analyze', 'geometry', 'header', 'profile', 'locate', 'beamform'].includes(action),
+    spatial || ['example', 'analyze', 'geometry', 'header', 'profile', 'pcb', 'inspect-audio', 'beamform', 'calibrate'].includes(action),
     action,
   )
   const args = action === 'example' ? [action] : [action, '-']
-  if (action === 'locate' || action === 'beamform') args.push(wav)
-  if (action === 'beamform') args.push(out)
+  if (action === 'inspect-audio') {
+    recordingId = null
+    if (cancelAudio) return { id, ok: false, canceled: true }
+    args.push(wav)
+  }
+  if (action === 'beamform') {
+    assert(recordingId && String(recordingId) === kind)
+    args.push(wav, out)
+  }
+  if (action === 'calibrate') {
+    const { azimuth_deg, elevation_deg } = JSON.parse(kind)
+    args.push(wav, String(azimuth_deg), String(elevation_deg))
+  }
+  if (spatial) {
+    const { loading, sources, method } = JSON.parse(kind)
+    if (action === 'spectrum') args.push(wav, method, String(sources), String(loading))
+    else if (cancelSpatial) return { id, ok: false, canceled: true }
+    else args.push(wav, adaptive, String(loading))
+  }
   const r = spawnSync(cli, args, {
     input: text || '',
     encoding: 'utf8',
@@ -97,17 +146,33 @@ function bridge({ id, action, text, kind }) {
     project = JSON.parse(text)
     report = JSON.parse(r.stdout)
   }
-  if (action === 'locate') location = JSON.parse(r.stdout)
+  if (action === 'inspect-audio') {
+    location = JSON.parse(r.stdout)
+    recordingId = id
+    inspectedStamp = fs.statSync(wav).mtimeMs
+  }
+  if (action === 'calibrate') {
+    calibration = JSON.parse(r.stdout)
+    if (holdCalibration) return new Promise((done) => { holdCalibration = () => done(success(r.stdout)) })
+  }
   if (action === 'beamform') beam = JSON.parse(r.stdout)
+  if (action === 'spectrum') {
+    spatialReport = JSON.parse(r.stdout)
+    if (holdSpectrum) return new Promise((done) => { holdSpectrum = () => done(success(r.stdout)) })
+  }
+  if (action === 'mvdr-beam') {
+    adaptiveReport = JSON.parse(r.stdout)
+    return success(r.stdout, path.basename(adaptive))
+  }
   return success(
     r.stdout,
-    action === 'beamform' ? path.basename(out) : action === 'locate' ? path.basename(wav) : '',
+    action === 'beamform' ? path.basename(out) : action === 'inspect-audio' ? path.basename(wav) : '',
   )
 }
 
 async function run() {
   recording()
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.ARRAYCRAFT_CHROMIUM })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(5000)
   page.on('pageerror', (error) => failures.push(error.message))
@@ -144,6 +209,27 @@ async function run() {
       await page.locator('#' + id).blur()
     })
   const visible = (sel) => page.locator(sel).waitFor({ state: 'visible' })
+  const choiceContrast = (choose = false) =>
+    page.locator('#choose').evaluate((button, start) => {
+      if (start) {
+        button.click()
+        if (!button.disabled) throw Error('WAV picker should be disabled while checking audio')
+      }
+      const luminance = (color) => {
+        const [r, g, b] = color.match(/\d+/g).map((c) => {
+          const x = Number(c) / 255
+          return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+        })
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+      }
+      const style = getComputedStyle(button)
+      const background = style.backgroundColor === 'rgba(0, 0, 0, 0)'
+        ? getComputedStyle(button.closest('.panel')).backgroundColor
+        : style.backgroundColor
+      return style.opacity === '1'
+        ? (luminance(background) + 0.05) / (luminance(style.color) + 0.05)
+        : 0
+    }, choose)
   const canvas = async (id) => {
     await visible('#' + id)
     await page.waitForFunction((name) => {
@@ -162,6 +248,9 @@ async function run() {
     await page.goto(pathToFileURL(path.join(root, 'ui/index.html')).href)
     await ready()
     assert.equal(project.elements.length, 6)
+    assert.equal(await page.isDisabled('#pcbImport'), true)
+    assert(await page.locator('#pcbImport').evaluate((b) =>
+      b.getBoundingClientRect().bottom <= document.querySelector('#settings').getBoundingClientRect().bottom))
     assert.equal(await page.locator('#channels tr').count(), 6)
     assert(Math.abs(report.aperture_mm - 50) < 1e-8)
     assert.match(await page.textContent('#aperture'), /50/)
@@ -250,15 +339,176 @@ async function run() {
     assert(files.get('header').includes('arraycraft_delay_sum'))
 
     await click('#record')
-    await click('#choose')
+    assert(await page.isDisabled('#calibrate'))
+    assert(await page.isDisabled('#spatial'))
+    assert((await choiceContrast()) >= 4.5, 'WAV picker contrast')
+    await page.hover('#choose')
+    assert((await choiceContrast()) >= 4.5, 'WAV picker hover contrast')
+    assert((await choiceContrast(true)) >= 4.5, 'WAV picker busy contrast')
     await page.waitForFunction(() => document.getElementById('doa').textContent.includes('37'))
     assert.equal(location.azimuth_deg, 37)
     await snap('locate')
+    const beforeSpatial = project
+    const spatialClose = '#spatialDialog .dialogActions .close'
+    const calculateSpectrum = async (method) => {
+      await click('#spatialRun')
+      await page.waitForSelector('#spatialReview:visible, #spatialError:visible')
+      assert(await page.isVisible('#spatialReview'), await page.textContent('#spatialError'))
+      assert.equal(spatialReport.method, method)
+      assert.equal(spatialReport.spectrum_db.length, 360)
+      assert.equal(spatialReport.sources, 1)
+      assert(Math.abs(spatialReport.peaks[0].azimuth_deg - 37) <= 2)
+      await canvas('spatialPlot')
+    }
+    await click('#spatial')
+    assert.equal(await page.inputValue('#spatialLoading'), '1')
+    await page.fill('#sourceCount', '6')
+    assert(await page.isDisabled('#spatialRun'))
+    await page.fill('#sourceCount', '1')
+    await page.fill('#spatialLoading', '0')
+    assert(await page.isDisabled('#spatialRun'))
+    assert(await page.isDisabled('#spatialBeam'))
+    await page.fill('#spatialLoading', '1.5')
+    await calculateSpectrum('mvdr')
+    assert.equal(spatialReport.loading, 0.015)
+    assert(await page.isDisabled('#spatialApply'))
+    await snap('spatial-mvdr')
+    await click('#spatialMusic')
+    assert(await page.isHidden('#spatialReview'))
+    await calculateSpectrum('music')
+    assert.equal(spatialReport.loading, null)
+    const selectPeak = () => page.locator('#spatialTargets label').nth(1).click()
+    await selectPeak()
+    assert(await page.isEnabled('#spatialApply'))
+    await page.setViewportSize({ width: 1024, height: 680 })
+    assert(await page.locator('#spatialDialog').evaluate((d) => d.scrollWidth === d.clientWidth))
+    await snap('spatial-compact')
+    cancelSpatial = true
+    await click('#spatialBeam')
+    await page.waitForFunction(() => document.getElementById('spatialStatus').textContent.includes('取消'))
+    cancelSpatial = false
+    assert(!fs.existsSync(adaptive))
+    await click('#spatialBeam')
+    await page.waitForSelector('#spatialStatus:text("已导出"), #spatialError:visible')
+    assert.match(await page.textContent('#spatialStatus'), /已导出 MVDR.wav/)
+    assert.equal(adaptiveReport.azimuth_deg, spatialReport.peaks[0].azimuth_deg)
+    assert.equal(adaptiveReport.loading, 0.015)
+    assert.equal(fs.readFileSync(adaptive).readUInt16LE(22), 1)
+    assert.equal(fs.statSync(adaptive).size, 44 + 8192 * 2)
+    assert.equal(project, beforeSpatial)
+    await page.fill('#spatialLoading', '2')
+    assert(await page.isHidden('#spatialReview'))
+    assert(await page.isDisabled('#spatialApply'))
+    await calculateSpectrum('music')
+    await selectPeak()
+    fs.utimesSync(wav, new Date(), new Date(inspectedStamp + 10000))
+    await click('#spatialApply')
+    await visible('#spatialError')
+    assert.match(await page.textContent('#spatialError'), /录音已更改/)
+    assert(await page.isDisabled('#spatialApply'))
+    assert.equal(project, beforeSpatial)
+    await click(spatialClose)
+    await click('#choose')
+    await page.waitForFunction(() => !document.getElementById('spatial').disabled)
+    await click('#spatial')
+    holdSpectrum = true
+    await click('#spatialRun')
+    await page.waitForFunction(() => document.getElementById('spatialRun').disabled)
+    await click(spatialClose)
+    await click('#spatial')
+    holdSpectrum()
+    holdSpectrum = null
+    assert(await page.isHidden('#spatialReview'))
+    await page.fill('#sourceCount', '1')
+    await calculateSpectrum('mvdr')
+    await selectPeak()
+    await change(() => click('#spatialApply'))
+    assert(await page.isHidden('#audioDialog'))
+    assert.equal(project.azimuth_deg, spatialReport.peaks[0].azimuth_deg)
+    await change(() => click('[data-command="undo"]'))
+    assert.deepEqual(project, beforeSpatial)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await click('#record')
+    await click('#choose')
+    await page.waitForFunction(() => !document.getElementById('beam').disabled)
     await click('#beam')
     await page.waitForFunction(() => window.testBeam && !document.getElementById('beam').disabled)
     assert.match(await page.textContent('#audioMeta'), /已导出/)
     assert.equal(beam.beam.azimuth_deg, 0)
     assert.equal(fs.readFileSync(out).readUInt16LE(22), 1)
+    const beforeCalibration = project
+    const preview = async () => {
+      await click('#calPreview')
+      await page.waitForSelector('#calReview:visible, #calError:visible')
+      assert(await page.isVisible('#calReview'), await page.textContent('#calReason'))
+      assert.equal(await page.locator('#calRows tr').count(), 6)
+      assert.match(await page.textContent('#calRows tr:first-child'), /M1.*参考.*1\.000/)
+      assert.equal(calibration.reference, 'M1')
+      assert(await page.isDisabled('#calApply'))
+    }
+    const enterCalibration = async () => {
+      await click('#calibrate')
+      await visible('#calDialog')
+      assert.equal(await page.inputValue('#calAz'), '')
+      assert.equal(await page.inputValue('#calEl'), '')
+      assert(await page.isDisabled('#calPreview'))
+      await page.fill('#calAz', '37')
+      await page.fill('#calEl', '0')
+    }
+    await enterCalibration()
+    await page.fill('#calEl', '91')
+    assert(await page.isDisabled('#calPreview'))
+    await page.fill('#calEl', '0')
+    await preview()
+    await snap('cal-preview')
+    await click('#calConfirmed')
+    assert(await page.isEnabled('#calApply'))
+    await page.fill('#calAz', '38')
+    assert(await page.isHidden('#calReview'))
+    assert(await page.isDisabled('#calApply'))
+    assert.equal(await page.isChecked('#calConfirmed'), false)
+    await snap('cal-changed')
+    await page.fill('#calAz', '37')
+    holdCalibration = true
+    await click('#calPreview')
+    await page.waitForFunction(() => document.querySelector('#calPreview').disabled)
+    await click('#calDialog .dialogActions .close')
+    await enterCalibration()
+    holdCalibration()
+    holdCalibration = null
+    assert(await page.isHidden('#calReview'))
+    assert.equal(project, beforeCalibration)
+    await preview()
+    await click('#calConfirmed')
+    fs.utimesSync(wav, new Date(), new Date(inspectedStamp + 10000))
+    await click('#calApply')
+    await visible('#calError')
+    assert.match(await page.textContent('#calReason'), /录音已更改/)
+    assert(await page.isDisabled('#calApply'))
+    assert.equal(project, beforeCalibration)
+    await snap('cal-error')
+    await click('#calDialog .dialogActions .close')
+    await click('#choose')
+    await page.waitForFunction(() => !document.getElementById('calibrate').disabled)
+    await enterCalibration()
+    await page.setViewportSize({ width: 1024, height: 680 })
+    await preview()
+    await click('#calConfirmed')
+    assert(await page.locator('#calTable').evaluate((d) => d.scrollHeight > d.clientHeight))
+    assert(await page.locator('#calDialog').evaluate((d) => d.scrollWidth === d.clientWidth && d.scrollHeight === d.clientHeight))
+    await snap('cal-compact')
+    await change(() => click('#calApply'))
+    assert(await page.isHidden('#calDialog'))
+    assert(await page.isHidden('#audioDialog'))
+    assert.equal(project.azimuth_deg, 0)
+    assert.equal(project.elevation_deg, 0)
+    assert.deepEqual(project.elements, calibration.design.elements)
+    await change(() => click('[data-command="undo"]'))
+    assert.deepEqual(project, beforeCalibration)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await click('#record')
+    await click('#choose')
+    await page.waitForFunction(() => !document.getElementById('steer').disabled)
     await change(() => click('#steer'))
     assert.equal(project.azimuth_deg, 37)
     assert.equal(report.peak_deg, 37)
@@ -276,6 +526,88 @@ async function run() {
       project.elements.map((e) => e.position_mm),
       fixture.elements.map((e) => e.position_mm),
     )
+    const withModel = project
+    await click('#pcbImport')
+    await visible('#pcbDialog')
+    assert.equal(await page.isDisabled('#pcbApply'), true)
+    await snap('pcb-select')
+    await click('#pcbChoose')
+    await visible('#pcbReview')
+    assert.equal(JSON.parse(pcbRequests.at(-1)).channels, null)
+    assert.equal(project, withModel)
+    assert.equal(await page.locator('#pcbRows tr').count(), 6)
+    assert.match(await page.textContent('#pcbMeta'), /PCB #8.*1\.6 mm.*MIC7/)
+    assert.match(await page.textContent('#pcbIdentity'), /UI-TEST.*公共库 #1/)
+    assert.match(await page.textContent('#pcbRows tr:first-child'), /MIC4.*顶面/)
+    assert.match(await page.textContent('#pcbRows tr:nth-child(3)'), /MIC6.*底面.*-1\.6/)
+    assert(await page.isDisabled('[aria-label="上移 MIC4"]'))
+    assert(await page.isDisabled('[aria-label="下移 MIC5"]'))
+    await snap('pcb-review')
+    await click('#pcbConfirmed')
+    assert(await page.isEnabled('#pcbApply'))
+    await click('[aria-label="下移 MIC4"]')
+    assert.equal(await page.isChecked('#pcbConfirmed'), false)
+    assert(await page.isDisabled('#pcbApply'))
+    assert.match(await page.textContent('#pcbRows tr:first-child'), /MIC2/)
+    await click('#pcbConfirmed')
+    pcbFile = null
+    await click('#pcbChoose')
+    await page.waitForFunction(() => !document.getElementById('pcbChoose').disabled)
+    assert(await page.isHidden('#pcbReview'))
+    assert(await page.isDisabled('#pcbApply'))
+    assert.equal(await page.locator('#pcbRows tr').count(), 0)
+    for (const text of [
+      JSON.stringify({ ...board, library_revision: 2 }),
+      JSON.stringify({ ...board, placements: [board.placements[0], board.placements[0]] }),
+      JSON.stringify({ ...board, placements: [] }),
+      JSON.stringify(board).replace('"revision":8', '"revision":1,"revision":8'),
+      JSON.stringify(board).replace('"revision":8', '"revision":9007199254740993'),
+    ]) {
+      pcbFile = text
+      await click('#pcbChoose')
+      await visible('#pcbError')
+      assert(pcbRequests.at(-1).includes(text))
+      assert(await page.isDisabled('#pcbApply'))
+      assert.equal(project, withModel)
+    }
+    await snap('pcb-error')
+    pcbFile = JSON.stringify(board)
+    await page.setViewportSize({ width: 1024, height: 680 })
+    await click('#pcbChoose')
+    await visible('#pcbReview')
+    await click('[aria-label="上移 MIC2"]')
+    await click('#pcbConfirmed')
+    assert(await page.locator('#pcbDialog').evaluate((d) => d.scrollWidth === d.clientWidth && d.scrollHeight === d.clientHeight))
+    assert(await page.locator('#pcbTable').evaluate((d) => d.scrollHeight > d.clientHeight))
+    await snap('pcb-compact')
+    await change(() => click('#pcbApply'))
+    const order = ['MIC2', 'MIC4', 'MIC6', 'MIC3', 'MIC1', 'MIC5']
+    assert.deepEqual(JSON.parse(pcbRequests.at(-1)).channels, order)
+    assert.deepEqual(project.pcb.channels, order)
+    assert.deepEqual(project.pcb.board, board)
+    assert.deepEqual(project.elements.map((e) => e.id), order)
+    assert.equal(project.azimuth_deg, 37)
+    assert.equal(report.pcb_matches, true)
+    assert.match(await page.textContent('#pcbSource'), /6 声道 · 顺序按 WAV/)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await snap('pcb-applied')
+    await page.locator('#channels tr').first().click()
+    await page.locator('#xyz input').nth(2).fill('2')
+    await change(() => click('#applyChannel'))
+    assert.equal(report.pcb_matches, false)
+    assert.match(await page.textContent('#pcbSource'), /已修改/)
+    await change(() => click('[data-command="undo"]'))
+    assert.equal(report.pcb_matches, true)
+    for (const action of ['import', 'ideal']) {
+      await click('#model')
+      await change(() => click('#' + action))
+      assert(!project.pcb)
+      assert(await page.isHidden('#pcbSource'))
+      await change(() => click('[data-command="undo"]'))
+      assert.equal(report.pcb_matches, true)
+    }
+    await change(() => click('[data-command="undo"]'))
+    assert.deepEqual(project, withModel)
     await click('#model')
     await change(() => click('#ideal'))
     assert(!project.microphone)
@@ -346,6 +678,94 @@ async function run() {
     await click('#noticeOK')
     await ready()
     assert.equal(project.elements.length, 6)
+    // Replacing a recording must clear both controls on cancel or bad input.
+    await click('#record')
+    await click('#choose')
+    await page.waitForFunction(() => !document.getElementById('steer').disabled)
+    cancelAudio = true
+    await click('#choose')
+    await page.waitForFunction(() => !document.getElementById('choose').disabled)
+    assert.equal(await page.isDisabled('#beam'), true)
+    assert.equal(await page.isDisabled('#steer'), true)
+    assert(await page.isDisabled('#calibrate'))
+    assert.equal(await page.textContent('#doa'), '—')
+    cancelAudio = false
+    await click('#choose')
+    await page.waitForFunction(() => !document.getElementById('beam').disabled)
+    fs.writeFileSync(wav, 'not audio')
+    await click('#choose')
+    await visible('#notice')
+    assert.match(await page.textContent('#noticeTitle'), /无法读取录音/)
+    await click('#noticeOK')
+    assert.equal(await page.isDisabled('#beam'), true)
+    assert.equal(await page.isDisabled('#steer'), true)
+    assert.equal(await page.textContent('#audioFile'), '尚未选择录音')
+    await click('#audioDialog .close')
+
+    const vertical = {
+      ...fixture,
+      name: '六麦竖直阵列',
+      elevation_deg: 90,
+      elements: fixture.elements.map((e, i) => ({ ...e, position_mm: [0, 0, 10 * i] })),
+    }
+    recording(vertical)
+    fs.unlinkSync(out)
+    await change(() => page.evaluate((p) => window.arraycraftOpen(JSON.stringify(p), 'v.arraycraft'), vertical))
+    await click('#record')
+    await click('#choose')
+    await page.waitForFunction(() => !document.getElementById('beam').disabled)
+    assert.equal(await page.isDisabled('#steer'), true)
+    assert.equal(await page.textContent('#doa'), '无法定位')
+    assert.match(await page.textContent('#micInfo'), /俯仰 90°/)
+    assert.match(await page.textContent('#micInfo'), /水平麦克风对/)
+    assert.equal(location.beam, null)
+    assert.equal(location.azimuth_deg, undefined)
+    await click('#spatial')
+    await click('#spatialRun')
+    await visible('#spatialError')
+    assert(await page.isDisabled('#spatialApply'))
+    fs.unlinkSync(adaptive)
+    await click('#spatialBeam')
+    await page.waitForSelector('#spatialStatus:text("已导出")')
+    assert.equal(adaptiveReport.elevation_deg, 90)
+    assert.equal(adaptiveReport.azimuth_deg, vertical.azimuth_deg)
+    assert.deepEqual(project, vertical)
+    await click(spatialClose)
+    await click('#beam')
+    await page.waitForFunction(() => document.getElementById('audioMeta').textContent.includes('已导出'))
+    assert.equal(beam.beam.elevation_deg, 90)
+    assert.equal(beam.beam.clipped_samples, 0)
+    assert.equal(fs.readFileSync(out).readUInt16LE(22), 1)
+    await snap('vertical')
+    const demo = process.env.ARRAYCRAFT_SPATIAL_DEMO
+    if (demo) {
+      await click('#audioDialog .close')
+      const design = fs.readFileSync(path.join(demo, 'Array.arraycraft'), 'utf8')
+      await change(() => page.evaluate((text) => window.arraycraftOpen(text, 'Array.arraycraft'), design))
+      wav = path.join(dir, 'Mixture.wav')
+      fs.copyFileSync(path.join(demo, 'Mixture.wav'), wav)
+      await click('#record')
+      await click('#choose')
+      await page.waitForFunction(() => !document.getElementById('spatial').disabled)
+      await click('#spatial')
+      for (const method of ['mvdr', 'music']) {
+        if (method === 'music') await click('#spatialMusic')
+        await click('#spatialRun')
+        await page.waitForSelector('#spatialReview:visible, #spatialError:visible')
+        assert(await page.isVisible('#spatialReview'), await page.textContent('#spatialError'))
+        const peaks = spatialReport.peaks.map((p) => p.azimuth_deg)
+        assert.deepEqual(peaks.slice().sort((a, b) => a - b), [37, 121])
+        assert.equal(await page.locator('#spatialTargets label').count(), 3)
+        await page.locator('#spatialTargets label').nth(1 + peaks.indexOf(37)).click()
+        await canvas('spatialPlot')
+        await snap('spatial-dual-' + method)
+      }
+      fs.unlinkSync(adaptive)
+      await click('#spatialBeam')
+      await page.waitForSelector('#spatialStatus:text("已导出")')
+      assert.deepEqual(fs.readFileSync(adaptive), fs.readFileSync(path.join(demo, 'MVDR-37.wav')))
+      await snap('spatial-dual-export')
+    }
     assert.deepEqual(failures, [])
     console.log('ArrayCraft UI OK', dir)
   } catch (error) {

@@ -533,5 +533,54 @@ const plots = (() => {
     const resize = new ResizeObserver(redraw)
     ;[p, s, scan, polarEl].forEach((el) => resize.observe(el))
   }
-  return { render, init, redraw, highlight, fit }
+  function spectrum(report, selected) {
+    draw('spatialPlot', ({ path, dot, label, w, h }) => {
+      const { spectrum_db: db, peaks } = report
+      const range = Math.max(4, 4 * Math.ceil(-Math.min(...db) / 4))
+      const x = (degrees) => 47 + (degrees * (w - 74)) / 360
+      const y = (level) => 16 - (level * (h - 45)) / range
+      for (let j = 0; j <= 4; j++) {
+        const a = j * 90,
+          level = (-j * range) / 4
+        path(
+          [
+            [x(a), y(0)],
+            [x(a), y(-range)],
+          ],
+          '#dfe7eb',
+        )
+        path(
+          [
+            [x(0), y(level)],
+            [x(360), y(level)],
+          ],
+          '#dfe7eb',
+        )
+        label(39, y(level), String(level), text, 12, 'right')
+        label(x(a), h - 12, a + '°')
+      }
+      // Repeat zero at the right edge, preserving the circular 359° → 0° sample.
+      path(
+        [...db, db[0]].map((v, i) => [x(i), y(v)]),
+        teal,
+        2,
+      )
+      const labels = []
+      for (const peak of [...peaks].sort((a, b) => Number(b === selected) - Number(a === selected))) {
+        const angle = peak.azimuth_deg
+        const px = x(angle),
+          py = y(peak.level_db)
+        const color = peak === selected ? '#b2651e' : teal
+        dot(px, py, peak === selected ? 5 : 4, color, 'white')
+        const left = px > w - 68
+        const lx = px + (left ? -29 : 29),
+          ly = py + (py > h - 54 ? -12 : 12)
+        if (labels.every(([a, b]) => Math.abs(a - lx) > 45 || Math.abs(b - ly) > 16)) {
+          label(lx, ly, +angle.toFixed(1) + '°', color)
+          labels.push([lx, ly])
+        }
+      }
+    })
+  }
+  return { render, init, redraw, highlight, fit, spectrum }
 })()

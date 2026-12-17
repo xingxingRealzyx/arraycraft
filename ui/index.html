@@ -110,6 +110,11 @@
             ><button class="link" id="model">导入…</button>
           </div>
           <p id="reference">以声孔为坐标基准</p>
+          <p id="pcbSource" hidden></p>
+          <div class="model-line pcb-entry">
+            <button id="pcbImport" class="link" disabled>从 PCB 导入</button>
+            <small id="pcbPrerequisite">请先导入麦克风模型</small>
+          </div>
         </section>
       </aside>
       <article>
@@ -243,6 +248,56 @@
         <button id="import" class="primary">导入模型文件</button>
       </div>
     </dialog>
+    <dialog id="pcbDialog" aria-labelledby="pcbTitle">
+      <h2>
+        <span id="pcbTitle">从 PCB 导入</span>
+        <button class="close" data-icon="close" aria-label="关闭"></button>
+      </h2>
+      <section>
+        <p id="pcbHint">选择 PCBCraft 导出的声孔 JSON 文件。</p>
+        <div class="panel">
+          <div aria-live="polite">
+            <strong id="pcbFile"></strong>
+            <p id="pcbMeta"></p>
+          </div>
+          <button id="pcbChoose" class="link">选择 JSON</button>
+        </div>
+        <div id="pcbError" role="alert" hidden>
+          <strong>无法导入声孔</strong>
+          <p id="pcbReason"></p>
+        </div>
+        <p id="pcbInstructions"></p>
+        <div id="pcbReview" hidden>
+          <strong id="pcbIdentity"></strong>
+          <p id="pcbDigest"></p>
+          <div id="pcbOrder">
+            <strong>按录音设备的 WAV 声道顺序排列，从 1 开始。</strong>
+            <span>移动行后请重新确认顺序</span>
+          </div>
+          <div id="pcbTable">
+            <table aria-label="WAV 声道与 PCB 声孔">
+              <thead>
+                <tr>
+                  <th>WAV</th>
+                  <th>位号</th>
+                  <th>面</th>
+                  <th>声孔 X, Y, Z (mm)</th>
+                  <th>声轴 X, Y, Z</th>
+                  <th>顺序</th>
+                </tr>
+              </thead>
+              <tbody id="pcbRows"></tbody>
+            </table>
+          </div>
+          <p>将替换几何、权重和通道修正。保留波束参数，可撤销。</p>
+          <label><input type="checkbox" id="pcbConfirmed" />我已逐行核对位号与 WAV 声道顺序</label>
+        </div>
+      </section>
+      <div class="dialogActions">
+        <button class="close">取消</button>
+        <button id="pcbApply" class="primary" disabled>应用阵列</button>
+      </div>
+    </dialog>
     <dialog id="audioDialog">
       <h2>录音验证<button class="close" data-icon="close" aria-label="关闭"></button></h2>
       <section>
@@ -259,8 +314,107 @@
       </section>
       <div class="dialogActions">
         <button id="steer" disabled>应用方位</button>
+        <button id="calibrate" disabled>通道校准…</button>
+        <button id="spatial" disabled>多源方位谱…</button>
         <div class="space"></div>
         <button id="beam" disabled class="primary">导出波束音频</button>
+      </div>
+    </dialog>
+    <dialog id="calDialog" aria-labelledby="calTitle">
+      <h2>
+        <span id="calTitle">通道校准</span>
+        <button class="close" data-icon="close" aria-label="关闭"></button>
+      </h2>
+      <section>
+        <div class="panel">
+          <div><strong id="calFile"></strong><p id="calMeta"></p></div>
+          <strong id="calReference"></strong>
+        </div>
+        <p><strong>已知远场方向</strong>　请按实测摆位输入，工程波束指向保持不变。</p>
+        <div class="calDirection">
+          <label>方位角<span>
+            <input type="number" id="calAz" min="-360" max="360" step="any" placeholder="−360 ~ 360" />°
+          </span></label>
+          <label>俯仰角<span>
+            <input type="number" id="calEl" min="-90" max="90" step="any" placeholder="−90 ~ 90" />°
+          </span></label>
+          <div class="space"></div>
+          <button id="calPreview" class="primary" disabled>预览校准</button>
+        </div>
+        <p id="calStatus" role="status" hidden></p>
+        <div id="calError" role="alert" hidden>
+          <strong>无法估计通道修正</strong>
+          <p id="calReason"></p>
+        </div>
+        <p id="calHint">
+          使用至少 2,048 帧、无削波的同步宽带录音，顺序与工程一致。<br />
+          限远场全向阵列。至少启用两个声道，启用声道相位须为 0°。
+        </p>
+        <div id="calReview" hidden>
+          <div id="calTable">
+            <table aria-label="通道校准预览">
+              <thead>
+                <tr><th>声道</th><th>状态</th><th>增益 (dB)</th><th>延迟 (µs)</th><th>相关系数</th></tr>
+              </thead>
+              <tbody id="calRows"></tbody>
+            </table>
+          </div>
+          <p id="calWarnings" hidden></p>
+          <p>参考声道归零。仅替换启用声道的增益和延迟，保留权重和波束参数。</p>
+          <label><input type="checkbox" id="calConfirmed" />我已核对声道顺序与校准值，同意替换现有修正</label>
+        </div>
+      </section>
+      <div class="dialogActions">
+        <button class="close">返回录音验证</button>
+        <div class="space"></div>
+        <small>应用后可撤销</small>
+        <button id="calApply" class="primary" disabled>应用校准</button>
+      </div>
+    </dialog>
+    <dialog id="spatialDialog" aria-labelledby="spatialTitle">
+      <h2>
+        <span id="spatialTitle">多源方位谱</span>
+        <button class="close" data-icon="close" aria-label="关闭"></button>
+      </h2>
+      <section>
+        <div class="panel">
+          <strong id="spatialFile"></strong>
+          <span id="spatialMeta"></span>
+        </div>
+        <div id="spatialControls">
+          <div class="segments" role="group" aria-label="空间谱算法">
+            <button id="spatialMvdr" aria-pressed="true" class="on">MVDR / Capon</button>
+            <button id="spatialMusic" aria-pressed="false">MUSIC</button>
+          </div>
+          <label><b id="sourceLabel">候选上限</b>
+            <span><input type="number" id="sourceCount" min="1" max="8" required step="1" /></span>
+          </label>
+          <label>对角加载
+            <span><input type="number" id="spatialLoading" min="0.01" max="100" required step="any" />%</span>
+          </label>
+          <button id="spatialRun" class="primary">计算方位谱</button>
+        </div>
+        <p id="spatialHint"></p>
+        <p id="spatialError" role="alert" hidden></p>
+        <div id="spatialReview" hidden>
+          <div class="spectrumHeading">
+            <strong>水平方位　·　相对谱值 (dB)</strong>
+            <span id="spatialBand"></span>
+          </div>
+          <canvas id="spatialPlot" aria-label="水平相对方位谱，0 至 360 度"></canvas>
+          <p id="spatialWarnings" hidden></p>
+        </div>
+        <div class="spatialTarget">
+          <strong>导出目标</strong>
+          <div id="spatialTargets" role="radiogroup" aria-label="导出目标"></div>
+        </div>
+        <p id="spatialStatus" role="status"></p>
+      </section>
+      <div class="dialogActions">
+        <button class="close">返回录音验证</button>
+        <div class="space"></div>
+        <button id="spatialApply" disabled>应用方位</button>
+        <button id="spatialBeam" class="primary">导出 MVDR 音频</button>
       </div>
     </dialog>
     <dialog id="notice">
@@ -276,5 +430,7 @@
     </dialog>
     <script src="plots.js"></script>
     <script src="workbench.js"></script>
+    <script src="pcb.js"></script>
+    <script src="spatial.js"></script>
   </body>
 </html>

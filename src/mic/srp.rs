@@ -10,7 +10,7 @@ const UPSAMPLE: usize = 8;
 const MAX_WINDOWS: usize = 24;
 const ANGLES: usize = 360;
 
-fn spectra(
+pub(super) fn spectra(
     recording: &Recording,
     n: usize,
     win: usize,
@@ -110,15 +110,22 @@ pub(super) fn estimate(p: &Project, audio: &Recording) -> Result<MicReport, Stri
     let mut line = true;
     for i in 0..n {
         for j in 0..i {
-            let a = p.elements[i].position_mm;
-            let b = p.elements[j].position_mm;
+            let (left, right) = (&p.elements[i], &p.elements[j]);
+            if left.weight == 0. || right.weight == 0. {
+                continue;
+            }
+            let a = left.position_mm;
+            let b = right.position_mm;
             let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
             let dist = dx.hypot(dy);
             if dist == 0.0 {
                 continue;
             }
             let per_mm = fs / (1000.0 * p.speed_m_s);
-            if dist * per_mm >= win as f64 / 4.0 {
+            // PHAT removes positive scalar gains. Only the differential
+            // channel correction belongs here, never the steering delays.
+            let correction = (left.delay_us - right.delay_us) * fs / 1e6;
+            if dist * per_mm + correction.abs() >= win as f64 / 4.0 {
                 return Err("最大到达时差过大，需更长的音频窗或更低的采样率".into());
             }
             let (used, effective) = phat(&spec[i], &spec[j], low..=high, &mut gcc);
@@ -131,11 +138,18 @@ pub(super) fn estimate(p: &Project, audio: &Recording) -> Result<MicReport, Stri
             nearest[j] = nearest[j].min(dist);
             let (ux, uy) = *baseline.get_or_insert((dx / dist, dy / dist));
             line &= (dx * uy - dy * ux).abs() <= 1e-8 * dist;
+            let phase = (left.phase_deg - right.phase_deg).to_radians();
+            if phase != 0. {
+                let factor = C::from_polar(1., phase);
+                for z in &mut gcc[low..=high] {
+                    *z *= factor;
+                }
+            }
             inverse.process(&mut gcc);
             // With X_i conj(X_j), the GCC peak is at arrival_i - arrival_j.
             // A microphone closer to a +X source receives a negative lag.
             for (y, &(sin, cos)) in srp.iter_mut().zip(&directions) {
-                let lag = -(dx * cos + dy * sin) * per_mm;
+                let lag = -(dx * cos + dy * sin) * per_mm - correction;
                 *y += at_lag(&gcc, lag) / used as f64;
             }
         }
@@ -179,7 +193,11 @@ pub(super) fn estimate(p: &Project, audio: &Recording) -> Result<MicReport, Stri
     if p.focus_mm.is_some() || p.elevation_deg != 0.0 {
         warnings.push("定位按水平远场计算，近场或俯仰方向可能有偏差".into());
     }
-    if nearest.iter().any(|d| !d.is_finite()) {
+    if nearest
+        .iter()
+        .zip(&p.elements)
+        .any(|(d, e)| e.weight > 0. && !d.is_finite())
+    {
         warnings.push("部分声道缺少有效水平基线或信号，定位已跳过这些通道".into());
     }
     if nearest

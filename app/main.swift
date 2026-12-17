@@ -9,7 +9,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var ready = false
     private var pending: URL?
     private var panelActive = false
-    private var recording: URL?
+    private var recording: (id: Int, url: URL, stamp: RecordingStamp)?
+    private var audioRequest: Int?
     private var generation = 0
     private var quitting = false
     private let work = DispatchQueue(label: "com.xingxingrealzyx.arraycraft.solver", qos: .userInitiated)
@@ -132,6 +133,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         generation += 1
         ready = false
         recording = nil
+        audioRequest = nil
         for stop in jobs.values { stop.signal() }
         guard !quitting else { return }
         showError("工作台意外退出，未保存的修改可能丢失。请重新打开工程。")
@@ -172,23 +174,57 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
         guard let id = data["id"] as? Int else { return }
         switch action {
-        case "example", "analyze", "header", "geometry", "profile":
+        case "example", "analyze", "header", "geometry", "profile", "pcb":
             solve(id, action, text)
-        case "open", "model", "save", "locate", "beamform":
+        case "calibrate", "check-recording":
+            guard let recording, let kind = data["kind"] as? String,
+                  let request = try? JSONDecoder().decode(CalibrationRequest.self, from: Data(kind.utf8)),
+                  request.id == recording.id else {
+                return reply(id, "请重新选择并检查 WAV 录音。", ok: false)
+            }
+            solve(id, action, text, audio: recording.url, calibration: request)
+        case "spectrum", "mvdr-beam":
+            guard let recording, let kind = data["kind"] as? String,
+                  let request = try? JSONDecoder().decode(SpatialRequest.self, from: Data(kind.utf8)),
+                  request.id == recording.id else {
+                return reply(id, "请重新选择并检查 WAV 录音。", ok: false)
+            }
+            if action == "spectrum" {
+                solve(id, action, text, audio: recording.url, spatial: request)
+            } else {
+                choose(id, action, String(recording.id), text, spatial: request)
+            }
+        case "open", "model", "pcb-file", "save", "inspect-audio", "beamform":
             choose(id, action, data["kind"] as? String ?? "", text)
         default:
             reply(id, "不支持的操作。", ok: false)
         }
     }
 
-    private func solve(_ id: Int, _ action: String, _ text: String, audio: URL? = nil, output: URL? = nil) {
-        let solver = Solver(executable: cli, action: action, text: text, audio: audio, output: output)
+    private func solve(_ id: Int, _ action: String, _ text: String, audio: URL? = nil, output: URL? = nil,
+                       calibration: CalibrationRequest? = nil, spatial: SpatialRequest? = nil) {
+        let expected = action == "inspect-audio" ? nil : recording?.stamp
+        let solver = Solver(executable: cli, action: action, text: text, audio: audio, output: output,
+                            calibration: calibration, spatial: spatial, recordingStamp: expected)
         let key = UUID()
         let current = generation
         let stop = DispatchSemaphore(value: 0)
         jobs[key] = stop
         work.async {
-            let result = Result { try solver.run(stop: stop) }
+            let result = Result { () -> (String, RecordingStamp?) in
+                let stamp = try audio.map { url -> RecordingStamp in
+                    if let expected {
+                        try expected.verify(url)
+                        return expected
+                    }
+                    return try RecordingStamp(url)
+                }
+                let result = action == "check-recording" ? "" : try solver.run(stop: stop)
+                if let audio, action == "inspect-audio" {
+                    try stamp?.verify(audio)
+                }
+                return (result, stamp)
+            }
             DispatchQueue.main.async {
                 self.jobs.removeValue(forKey: key)
                 if self.quitting {
@@ -197,8 +233,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 }
                 guard current == self.generation else { return }
                 switch result {
-                case .success(let outputText):
-                    if action == "locate" { self.recording = audio }
+                case .success(let (outputText, stamp)):
+                    if action == "inspect-audio", self.audioRequest == id, let audio, let stamp {
+                        self.recording = (id, audio, stamp)
+                    }
                     self.reply(id, outputText, name: (output ?? audio)?.lastPathComponent ?? "")
                 case .failure(let error):
                     self.reply(id, error.localizedDescription, ok: false)
@@ -207,23 +245,41 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
     }
 
-    private func choose(_ id: Int, _ action: String, _ kind: String, _ text: String) {
+    private func choose(_ id: Int, _ action: String, _ kind: String, _ text: String, spatial: SpatialRequest? = nil) {
         guard !panelActive else { return reply(id, "请先关闭文件对话框。", ok: false) }
         let panel: NSSavePanel
-        let input = recording
+        let input = recording?.url
         switch action {
-        case "open", "model", "locate":
+        case "open", "model", "pcb-file", "inspect-audio":
+            if action == "inspect-audio" {
+                // A failed or canceled replacement must never reuse an earlier WAV.
+                recording = nil
+                audioRequest = id
+                #if WORKBENCH_TEST
+                if let file = workbenchRecording {
+                    return solve(id, action, text, audio: file)
+                }
+                #endif
+            }
             let picker = NSOpenPanel()
             picker.canChooseFiles = true
             picker.canChooseDirectories = false
             picker.allowsMultipleSelection = false
-            picker.allowedContentTypes = [action == "open" ? project : action == "model" ? .json : .wav]
+            picker.allowedContentTypes = [action == "open" ? project : action == "inspect-audio" ? .wav : .json]
+            if action == "pcb-file" { picker.message = "选择 PCBCraft 导出的声孔 JSON 文件" }
             panel = picker
-        case "beamform":
-            guard input != nil else { return reply(id, "请先选择 WAV 文件并完成定位。", ok: false) }
+        case "beamform", "mvdr-beam":
+            guard let recording, kind == String(recording.id) else {
+                return reply(id, "请重新选择并检查 WAV 录音。", ok: false)
+            }
+            #if WORKBENCH_TEST
+            if action == "mvdr-beam", let file = workbenchBeam {
+                return solve(id, action, text, audio: input, output: file, spatial: spatial)
+            }
+            #endif
             panel = NSSavePanel()
             panel.allowedContentTypes = [.wav]
-            panel.nameFieldStringValue = "ArrayCraft-beam.wav"
+            panel.nameFieldStringValue = action == "mvdr-beam" ? "ArrayCraft-MVDR.wav" : "ArrayCraft-beam.wav"
         default:
             let types = ["project": "arraycraft", "report": "json", "positions": "csv",
                          "pattern": "csv", "header": "h"]
@@ -242,10 +298,13 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             }
             do {
                 switch action {
-                case "locate":
+                case "inspect-audio":
                     self.solve(id, action, text, audio: url)
-                case "beamform":
-                    self.solve(id, action, text, audio: input, output: url)
+                case "beamform", "mvdr-beam":
+                    guard let current = self.recording, kind == String(current.id) else {
+                        return self.reply(id, "请重新选择并检查 WAV 录音。", ok: false)
+                    }
+                    self.solve(id, action, text, audio: input, output: url, spatial: spatial)
                 case "save":
                     try text.write(to: url, atomically: true, encoding: .utf8)
                     self.reply(id, "", name: url.lastPathComponent)

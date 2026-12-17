@@ -13,3 +13,11 @@
 | 07 近场参数与空间采样提示 | 仅在近场显示聚焦距离。保留计算结果并提示采样风险，错误输入禁止导出过期数据。 |
 
 窄窗口可在左右两栏和表格内滚动。平面图标尺随缩放变化，声源方向从 +X 轴逆时针计算，坐标向上为 +Y。颜色区分阵元、目标方向和状态，同时提供文字读数。
+
+第 04 页的[录音验证补充稿](../ui-ux/ArrayCraft-Recording.figcraft)覆盖选择、读取、成功、定位受限、导出与失败。[查看预览](../ui-ux/ArrayCraft-Recording.png)。
+
+第 06 页的[PCB 声孔导入补充稿](../ui-ux/ArrayCraft-PCB.figcraft)覆盖入口、文件选择、声道复核、错误、紧凑窗口和来源偏离状态。[查看预览](../ui-ux/ArrayCraft-PCB.png) · [操作与验证](../pcb.md)。
+
+第 04 页的[通道校准补充稿](../ui-ux/ArrayCraft-Calibration.figcraft)覆盖已知方向输入、逐通道校正、错误、预览失效与紧凑确认。[预览图](../ui-ux/ArrayCraft-Calibration.png) · [合成演示与命令行](../calibration.md)。
+
+第 04 页的[多源方位谱补充稿](../ui-ux/ArrayCraft-Spatial.figcraft)覆盖录音入口、MVDR 和 MUSIC 的输入与计算、选峰、导出、异常和紧凑窗口。[预览图](../ui-ux/ArrayCraft-Spatial.png) · [双源演示与命令行](../spatial.md)。

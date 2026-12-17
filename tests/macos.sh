@@ -10,6 +10,6 @@ cp -R dist/ArrayCraft.app "$root/"
 bundle="$root/ArrayCraft.app"
 version="$(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist")"
 [[ "$("$bundle/Contents/Helpers/arraycraft" --version)" == "ArrayCraft $version" ]]
-/usr/bin/swiftc -swift-version 5 -warnings-as-errors -D WORKBENCH_TEST app/main.swift app/Solver.swift tests/Workbench.swift -o "$bundle/Contents/MacOS/ArrayCraft"
+app/compile-swift.sh -swift-version 5 -warnings-as-errors -D WORKBENCH_TEST app/main.swift app/Solver.swift tests/Workbench.swift -o "$bundle/Contents/MacOS/ArrayCraft"
 codesign -f -s - "$bundle"
 "$bundle/Contents/MacOS/ArrayCraft"

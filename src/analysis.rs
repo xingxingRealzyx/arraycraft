@@ -147,6 +147,7 @@ fn steering(p: &Project) -> Vec<f64> {
     let base = p
         .elements
         .iter()
+        .filter(|e| e.weight > 0.)
         .map(|e| e.delay_us)
         .fold(f64::INFINITY, f64::min);
     let mut result: Vec<_> = p
@@ -157,9 +158,15 @@ fn steering(p: &Project) -> Vec<f64> {
             -delta * (1000. / p.speed_m_s) + (e.delay_us - base)
         })
         .collect();
-    let min = result.iter().copied().fold(f64::INFINITY, f64::min);
-    for t in &mut result {
-        *t -= min;
+    // Muted channels keep their stored calibration, but cannot change
+    // the active beam's common latency or required history buffer.
+    let min = result
+        .iter()
+        .zip(&p.elements)
+        .filter_map(|(&t, e)| (e.weight > 0.).then_some(t))
+        .fold(f64::INFINITY, f64::min);
+    for (t, e) in result.iter_mut().zip(&p.elements) {
+        *t = if e.weight > 0. { *t - min } else { 0. };
     }
     result
 }

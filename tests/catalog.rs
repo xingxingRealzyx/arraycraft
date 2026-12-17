@@ -31,6 +31,7 @@ fn design() -> Design {
     Design {
         project: example(),
         microphone: None,
+        pcb: None,
     }
 }
 

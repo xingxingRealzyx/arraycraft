@@ -5,6 +5,7 @@ mod geometry;
 
 pub mod catalog;
 pub mod mic;
+pub mod pcb;
 
 pub use analysis::{
     Report, SweepPoint, analyze, delays_us, normalized_weights, response, validate,

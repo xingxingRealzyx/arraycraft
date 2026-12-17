@@ -2,6 +2,35 @@
 import AppKit
 import WebKit
 
+@MainActor var workbenchRecording: URL?
+@MainActor var workbenchBeam: URL?
+
+// Six synchronous microphones. Calibrate with a source overhead and a quieter
+// second channel. For horizontal localization use a plane wave from 37 degrees.
+private func recordingWAV(horizontal: Bool = false) -> Data {
+    let count = 8192
+    let size = UInt32(count * 6 * 2)
+    var wav = Data("RIFF".utf8)
+    func append<T: FixedWidthInteger>(_ value: T) {
+        withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) }
+    }
+    append(UInt32(36) + size)
+    wav.append(Data("WAVEfmt ".utf8))
+    append(UInt32(16)); append(UInt16(1)); append(UInt16(6))
+    append(UInt32(48000)); append(UInt32(576000)); append(UInt16(12)); append(UInt16(16))
+    wav.append(Data("data".utf8))
+    append(size)
+    for frame in 0..<count {
+        for i in 0..<6 {
+            let angle = Double(i * 60 - 37) * Double.pi / 180
+            let t = Double(frame) / 48000 + (horizontal ? 0.025 * cos(angle) / 343 : 0)
+            let sample = sin(2 * Double.pi * t * (500 + 3250 * 48000 * t / Double(count)))
+            append(Int16(sample * (!horizontal && i == 1 ? 9000 : 12000)))
+        }
+    }
+    return wav
+}
+
 @MainActor
 func verifyWorkbench(_ web: WKWebView) {
     Task { @MainActor in
@@ -43,6 +72,92 @@ func verifyWorkbench(_ web: WKWebView) {
             let reading = try await web.callAsyncJavaScript(initial, arguments: [:], in: nil, contentWorld: .page)
             print("Desktop · six microphones · width", reading ?? "-")
             try await snapshot(web, "ARRAYCRAFT_SCREENSHOT")
+            let wav = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+            try recordingWAV().write(to: wav)
+            workbenchRecording = wav
+            let calibrate = helper + """
+                get('record').click();
+                get('choose').click();
+                await until(() => !get('calibrate').disabled, 'select calibration recording');
+                get('calibrate').click();
+                if (!get('calPreview').disabled) throw Error('requires measured direction');
+                get('calAz').value='0';
+                get('calEl').value='90';
+                get('calEl').dispatchEvent(new Event('input', {bubbles:true}));
+                get('calPreview').click();
+                await until(() => !get('calReview').hidden || !get('calError').hidden, 'calibration preview');
+                if (!get('calError').hidden) throw Error(get('calReason').textContent);
+                if (get('calRows').rows.length!==6 || !get('calApply').disabled)
+                    throw Error('invalid calibration review');
+                if (!get('calRows').rows[0].textContent.includes('参考'))
+                    throw Error('wrong reference');
+                get('calConfirmed').click();
+                await pause(120);
+            """
+            _ = try await web.callAsyncJavaScript(calibrate, arguments: [:], in: nil, contentWorld: .page)
+            try await snapshot(web, "ARRAYCRAFT_CALIBRATION_SCREENSHOT")
+            let calibrated = helper + """
+                get('calApply').click();
+                await until(() => ready() && !get('audioDialog').open, 'apply calibration');
+                if (get('elevation_deg').value!=='0' || get('changed').hidden)
+                    throw Error('calibration changed steering or failed to mark project dirty');
+                window.arraycraftCommand('undo');
+                await until(() => ready() && get('changed').hidden, 'undo calibration');
+                return 'Desktop · calibration preview, confirmation and undo passed';
+            """
+            print(try await web.callAsyncJavaScript(calibrated, arguments: [:], in: nil, contentWorld: .page) ?? "-")
+            let stamp = try RecordingStamp(wav)
+            try Data("altered".utf8).write(to: wav)
+            do {
+                try stamp.verify(wav)
+                throw HostError("未拒绝被替换的校准录音")
+            } catch let error as HostError where error.localizedDescription.contains("录音已更改") {}
+            try recordingWAV(horizontal: true).write(to: wav)
+            let adaptive = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+            workbenchBeam = adaptive
+            let spatial = helper + """
+                get('record').click();
+                get('choose').click();
+                await until(() => !get('spatial').disabled, 'select spatial recording');
+                get('spatial').click();
+                get('sourceCount').value = '1';
+                get('sourceCount').dispatchEvent(new Event('input'));
+                for (const method of ['spatialMvdr', 'spatialMusic']) {
+                    get(method).click();
+                    if (!get('spatialReview').hidden) throw Error('stale spectrum');
+                    get('spatialRun').click();
+                    await until(() => !get('spatialReview').hidden || !get('spatialError').hidden, method);
+                    if (!get('spatialError').hidden) throw Error(get('spatialError').textContent);
+                    await until(() => drawn('spatialPlot'), 'spectrum plot');
+                    get('spatialTargets').querySelectorAll('input')[1].click();
+                    if (get('spatialApply').disabled) throw Error('peak selection failed');
+                }
+                await pause(120);
+            """
+            _ = try await web.callAsyncJavaScript(spatial, arguments: [:], in: nil, contentWorld: .page)
+            try await snapshot(web, "ARRAYCRAFT_SPATIAL_SCREENSHOT")
+            let export = helper + """
+                get('spatialBeam').click();
+                await until(() => get('spatialStatus').textContent.includes('已导出')
+                    || !get('spatialError').hidden, 'MVDR beam export');
+                if (!get('spatialError').hidden) throw Error(get('spatialError').textContent);
+                if (!get('changed').hidden) throw Error('beam export changed steering');
+                get('spatialApply').click();
+                await until(() => ready() && !get('audioDialog').open, 'apply peak');
+                if (Math.abs(Number(get('azimuth_deg').value) - 37) > 2) throw Error('wrong direction');
+                window.arraycraftCommand('undo');
+                await until(() => ready() && get('changed').hidden, 'undo peak');
+                return 'Desktop · MVDR, MUSIC, adaptive WAV export and undo passed';
+            """
+            print(try await web.callAsyncJavaScript(export, arguments: [:], in: nil, contentWorld: .page) ?? "-")
+            let audio = try Data(contentsOf: adaptive)
+            guard audio.count == 44 + 8192 * 2, audio[22] == 1, audio[34] == 16 else {
+                throw HostError("MVDR 输出格式错误")
+            }
+            try FileManager.default.removeItem(at: adaptive)
+            workbenchBeam = nil
+            workbenchRecording = nil
+            try FileManager.default.removeItem(at: wav)
             let plots = helper + """
                 get('sphereTab').click();
                 get('sweepTab').click();
@@ -66,6 +181,54 @@ func verifyWorkbench(_ web: WKWebView) {
                 return 'Desktop · geometry, steering, undo and four plots passed';
             """
             print(try await web.callAsyncJavaScript(steering, arguments: [:], in: nil, contentWorld: .page) ?? "-")
+            let pcb = helper + """
+                // Stub just the two interactive file pickers. Both solves run in the signed helper.
+                const send = window.call;
+                const profile = {
+                    format:'craft.microphone/1', part_id:'TEST', mpn:'UI-TEST', source:'synthetic fixture',
+                    basis:'estimated', library_revision:1, library_sha256:'1'.repeat(64),
+                    model_sha256:'2'.repeat(64), port_mm:[0,0,0.5], axis:[0,0,1], pattern:'omni', response:[]
+                };
+                const board = {
+                    format:'pcbcraft.array-placements/1', board_sha256:'3'.repeat(64), revision:8,
+                    thickness_nm:1600000, library_sha256:profile.library_sha256, library_revision:1,
+                    part_id:profile.part_id, mpn:profile.mpn, dnp:[],
+                    placements: [4,2,6,3,1,5].map(n => ({
+                        reference:'MIC'+n, model_key:'4'.repeat(64), side:n>4?'bottom':'top', rotation_deg:0,
+                        origin_nm:[Math.round(25e6*Math.cos((n-1)*Math.PI/3)),Math.round(25e6*Math.sin((n-1)*Math.PI/3))]
+                    }))
+                };
+                window.call = (action,...rest) => {
+                    if (action==='model') return {text:JSON.stringify(profile),name:'mic.json'};
+                    if (action==='pcb-file') return {text:JSON.stringify(board),name:'ring-06.json'};
+                    return send(action,...rest);
+                };
+                if (!get('pcbImport').disabled) throw Error('missing model allowed');
+                get('model').click();
+                get('import').click();
+                await until(() => ready() && !get('pcbImport').disabled, 'model');
+                get('pcbImport').click();
+                get('pcbChoose').click();
+                await until(() => get('pcbRows').rows.length===6,'PCB review');
+                if (!get('pcbApply').disabled) throw Error('implicit WAV order');
+                get('pcbConfirmed').click();
+                get('pcbRows').rows[0].querySelectorAll('button')[1].click();
+                if (!get('pcbApply').disabled || get('pcbConfirmed').checked) throw Error('confirmation not reset');
+                get('pcbConfirmed').click();
+                await pause(100);
+            """
+            _ = try await web.callAsyncJavaScript(pcb, arguments: [:], in: nil, contentWorld: .page)
+            try await snapshot(web, "ARRAYCRAFT_PCB_SCREENSHOT")
+            let apply = helper + """
+                get('pcbApply').click();
+                await until(() => ready() && !get('pcbDialog').open, 'PCB import');
+                if (!get('channels').rows[0].textContent.includes('MIC2') ||
+                    !get('pcbSource').textContent.includes('PCB #8')) throw Error('unexpected PCB order');
+                window.arraycraftCommand('undo');
+                await until(() => ready() && get('pcbSource').hidden, 'PCB undo');
+                return 'Desktop · PCB preview, WAV mapping, apply and undo passed';
+            """
+            print(try await web.callAsyncJavaScript(apply, arguments: [:], in: nil, contentWorld: .page) ?? "-")
             exit(0)
         } catch {
             fputs("ArrayCraft smoke test: \(error)\n", stderr)
@@ -113,13 +276,56 @@ private func verifySolver() throws {
     let marker = Data("recording".utf8)
     try marker.write(to: audio)
     try marker.write(to: export)
-    for output in [audio, export] {
-        do {
-            let solver = Solver(executable: cli, action: "beamform", text: input, audio: audio, output: output)
-            _ = try solver.run(stop: DispatchSemaphore(value: 0))
-            throw HostError("未保护原有文件。")
-        } catch let error as HostError where error.localizedDescription.contains("新的文件名") {}
-        guard try Data(contentsOf: output) == marker else { throw HostError("原有文件被更改。") }
+    for action in ["beamform", "mvdr-beam"] {
+        for output in [audio, export] {
+            do {
+                let request = SpatialRequest(id: 1, loading: 0.01, method: nil, sources: nil)
+                let solver = Solver(executable: cli, action: action, text: input, audio: audio,
+                                    output: output, spatial: request)
+                _ = try solver.run(stop: DispatchSemaphore(value: 0))
+                throw HostError("未保护原有文件。")
+            } catch let error as HostError where error.localizedDescription.contains("新的文件名") {}
+            guard try Data(contentsOf: output) == marker else { throw HostError("原有文件被更改。") }
+        }
+    }
+    // Check the native bridge with a vertical pair and no horizontal baseline.
+    let vertical = """
+    {"format":"arraycraft/1","name":"vertical","speed_m_s":343,"frequency_hz":4000,
+     "sample_rate_hz":48000,"azimuth_deg":0,"elevation_deg":90,
+     "elements":[{"id":"M1","position_mm":[0,0,0]},{"id":"M2","position_mm":[0,0,10]}]}
+    """
+    func inspect(_ action: String, _ output: URL? = nil) throws -> [String: Any] {
+        let solver = Solver(executable: cli, action: action, text: vertical, audio: audio, output: output)
+        let text = try solver.run(stop: DispatchSemaphore(value: 0))
+        return try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] ?? [:]
+    }
+    do {
+        _ = try inspect("inspect-audio")
+        throw HostError("未拒绝损坏的录音。")
+    } catch let error as HostError where error.localizedDescription.contains("WAV") {}
+    var wav = Data("RIFF".utf8)
+    func append<T: FixedWidthInteger>(_ value: T) {
+        withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) }
+    }
+    append(UInt32(36 + 4096))
+    wav.append(Data("WAVEfmt ".utf8))
+    append(UInt32(16)); append(UInt16(1)); append(UInt16(2))
+    append(UInt32(48000)); append(UInt32(192000)); append(UInt16(4)); append(UInt16(16))
+    wav.append(Data("data".utf8))
+    append(UInt32(4096))
+    for i in 0..<1024 {
+        for shift in [0.0, 0.010 / 343.0] {
+            append(Int16(sin(2 * Double.pi * 1000 * (Double(i) / 48000 + shift)) * 12000))
+        }
+    }
+    try wav.write(to: audio)
+    let preview = try inspect("inspect-audio")
+    let mono = dir.appendingPathComponent("mono.wav")
+    let result = try inspect("beamform", mono)
+    guard preview["location_error"] is String, preview["azimuth_deg"] == nil,
+          let beam = result["beam"] as? [String: Any], beam["elevation_deg"] as? Double == 90,
+          try Data(contentsOf: mono).count == 44 + 2048 else {
+        throw HostError("竖直阵列的录音验证或指定目标波束导出失败。")
     }
     let stop = DispatchSemaphore(value: 0)
     stop.signal()

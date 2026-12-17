@@ -1,6 +1,6 @@
 use arraycraft::{
     Geometry, Project, example, generate,
-    mic::{header, process},
+    mic::{BeamReport, beamform, header, inspect_audio, process},
 };
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use std::{
@@ -139,6 +139,105 @@ fn line_reports_mirror_ambiguity() {
 }
 
 #[test]
+fn vertical_beam_cli_aligns_an_overhead_chirp_without_faking_a_bearing() {
+    let files = Files::new("vertical");
+    let input = files.0.join("six.wav");
+    let output = files.0.join("mono.wav");
+    let project = files.0.join("vertical.arraycraft");
+    let mut p = example();
+    p.elevation_deg = 90.;
+    for (i, e) in p.elements.iter_mut().enumerate() {
+        e.position_mm = [0., 0., i as f64 * 10.];
+    }
+    fs::write(&project, serde_json::to_vec(&p).unwrap()).unwrap();
+    // A plane wave arriving from +Z has the same offsets as an equivalent
+    // line rotated onto +X with a source on +X.
+    let mut horizontal = p.clone();
+    for e in &mut horizontal.elements {
+        e.position_mm.swap(0, 2);
+    }
+    wave(&horizontal, &input, 0., FRAMES);
+    let cli = |cmd: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_arraycraft"));
+        c.arg(cmd).arg(&project).arg(&input);
+        c
+    };
+    let locate = cli("locate").output().unwrap();
+    assert!(!locate.status.success());
+    let failure: serde_json::Value = serde_json::from_slice(&locate.stderr).unwrap();
+    assert!(failure["error"].as_str().unwrap().contains("水平麦克风对"));
+    let preview = cli("inspect-audio").output().unwrap();
+    assert!(preview.status.success());
+    let check: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(check["location_error"], failure["error"]);
+    assert!(check["beam"].is_null());
+    assert!(check.get("azimuth_deg").is_none());
+    assert!(!output.exists());
+    let result = cli("beamform").arg(&output).output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let r: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(r["location_error"], failure["error"]);
+    for key in ["azimuth_deg", "score", "srp", "alternatives_deg"] {
+        assert!(r.get(key).is_none());
+    }
+    assert_eq!(r["beam"]["elevation_deg"], 90.);
+    assert_eq!(r["beam"]["clipped_samples"], 0);
+    assert_eq!(r["channels"].as_array().unwrap().len(), 6);
+    assert!(!r["warnings"].as_array().unwrap().is_empty());
+    let samples = mono(&output);
+    assert_eq!(samples.len(), FRAMES);
+    let mse = samples
+        .iter()
+        .enumerate()
+        .skip(64)
+        .map(|(i, x)| (x - chirp(i as f64 - 16.)).powi(2))
+        .sum::<f64>()
+        / (FRAMES - 64) as f64;
+    assert!(mse.sqrt() < 0.00005, "vertical RMS error {}", mse.sqrt());
+    assert!(beamform(&p, &input, &output).is_err());
+    assert_eq!(mono(&output), samples);
+    let invalid_output = files.0.join("invalid.wav");
+    p.elements[0].phase_deg = 45.;
+    assert!(
+        beamform(&p, &input, &invalid_output)
+            .unwrap_err()
+            .contains("常相位")
+    );
+    p.elements[0].phase_deg = 0.;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&input)
+        .unwrap()
+        .set_len(512)
+        .unwrap();
+    assert!(beamform(&p, &input, &invalid_output).is_err());
+    assert!(inspect_audio(&p, &input).is_err());
+    assert!(!invalid_output.exists());
+}
+
+#[test]
+fn beam_export_does_not_require_the_srp_window_to_span_the_aperture() {
+    let files = Files::new("wide");
+    let input = files.0.join("two.wav");
+    let output = files.0.join("mono.wav");
+    let mut p = example();
+    p.elements = generate(&Geometry::Line {
+        count: 2,
+        spacing_mm: 600.,
+    })
+    .unwrap();
+    wave(&p, &input, 0., 256);
+    let error = process(&p, &input, None).unwrap_err();
+    assert!(error.contains("最大到达时差"));
+    let BeamReport::Unlocated { location_error, .. } = beamform(&p, &input, &output).unwrap()
+    else {
+        panic!("expected a beam without a horizontal estimate");
+    };
+    assert_eq!(location_error, error);
+    assert_eq!(mono(&output).len(), 256);
+}
+
+#[test]
 fn invalid_audio_or_beam_cannot_silently_produce_a_result() {
     let files = Files::new("errors");
     let mut p = example();
@@ -146,13 +245,16 @@ fn invalid_audio_or_beam_cannot_silently_produce_a_result() {
     let output = files.0.join("mono.wav");
     wave(&p, &input, 14., 100);
     assert!(process(&p, &input, None).is_err());
+    assert!(beamform(&p, &input, &output).is_err());
     wave(&p, &input, 14., 1024);
     p.sample_rate_hz = 16000;
     assert!(process(&p, &input, None).is_err());
+    assert!(beamform(&p, &input, &output).is_err());
     p.sample_rate_hz = 48000;
     p.elements[0].phase_deg = 90.;
     assert!(header(&p).is_err());
     assert!(process(&p, &input, Some(&output)).is_err());
+    assert!(beamform(&p, &input, &output).is_err());
     assert!(!output.exists());
     p.elements[0].phase_deg = 180.;
     assert!(header(&p).is_ok());
@@ -162,13 +264,15 @@ fn invalid_audio_or_beam_cannot_silently_produce_a_result() {
         bits_per_sample: 32,
         sample_format: SampleFormat::Float,
     };
-    for sample in [0.0_f32, f32::NAN] {
+    for sample in [0.0_f32, 0.1, f32::NAN] {
         let mut w = WavWriter::create(&input, spec).unwrap();
         for _ in 0..6144 {
             w.write_sample(sample).unwrap();
         }
         w.finalize().unwrap();
         assert!(process(&p, &input, Some(&output)).is_err());
+        assert!(beamform(&p, &input, &output).is_err());
+        assert!(inspect_audio(&p, &input).is_err());
         assert!(!output.exists());
     }
 }
@@ -185,7 +289,14 @@ fn c_and_cpp_reference_match_offline_pcm() {
     let input = files.0.join("six.wav");
     let output = files.0.join("mono.wav");
     wave(&p, &input, p.azimuth_deg, 1024);
-    process(&p, &input, Some(&output)).unwrap();
+    let report = beamform(&p, &input, &output).unwrap();
+    let old_output = files.0.join("strict.wav");
+    let strict = process(&p, &input, Some(&old_output)).unwrap();
+    assert_eq!(
+        serde_json::to_value(report).unwrap(),
+        serde_json::to_value(strict).unwrap()
+    );
+    assert_eq!(fs::read(&old_output).unwrap(), fs::read(&output).unwrap());
     fs::write(files.0.join("beam.h"), header(&p).unwrap()).unwrap();
     let raw: Vec<_> = WavReader::open(&input)
         .unwrap()
@@ -253,4 +364,35 @@ fn a_clean_tone_still_warns_about_narrow_band() {
     let r = process(&p, &input, None).unwrap();
     assert!(r.warnings.iter().any(|w| w.contains("过窄")));
     assert!(r.warnings.iter().any(|w| w.contains("水平远场")));
+}
+
+#[test]
+fn localization_obeys_relative_calibration_independent_of_steering() {
+    let files = Files::new("corrected");
+    let input = files.0.join("corrected.wav");
+    let mut p = example();
+    p.azimuth_deg = 225.;
+    let mut wave_geometry = p.clone();
+    for (i, e) in p.elements.iter_mut().enumerate() {
+        let [x, y, _] = e.position_mm;
+        // Raw wave appears at 90° because of channel lag. Correct its
+        // arrival back to 0° without applying the chosen beam direction.
+        wave_geometry.elements[i].position_mm = [y, -x, 0.];
+        e.delay_us = (y - x) * 1000. / 343. + 70.;
+    }
+    wave(&wave_geometry, &input, 0., FRAMES);
+    let raw = process(&example(), &input, None).unwrap();
+    assert_eq!(raw.azimuth_deg, 90.);
+    p.elements[0].weight = 0.;
+    let expected = header(&p).unwrap();
+    for offset in [1e8, -1e8] {
+        p.elements[0].delay_us = offset;
+        assert_eq!(header(&p).unwrap(), expected);
+    }
+    let calibrated = process(&p, &input, None).unwrap();
+    assert_eq!(calibrated.azimuth_deg, 0.);
+    assert_eq!(calibrated.pairs, 10);
+    assert!(calibrated.score > 0.95);
+    p.elements[1].delay_us = 1e8;
+    assert!(process(&p, &input, None).unwrap_err().contains("时差"));
 }

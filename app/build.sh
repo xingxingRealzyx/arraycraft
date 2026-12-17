@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=13.0 COPYFILE_DISABLE=1
 cargo build --release --locked
-for resource in ui/{index.html,workbench.css,workbench.js,plots.js,mark.svg}; do
+for resource in ui/{index.html,workbench.css,workbench.js,pcb.js,plots.js,spatial.js,mark.svg}; do
     test -s "$resource" || { echo "$resource is missing or empty" >&2; exit 1; }
 done
 mkdir -p dist
@@ -16,9 +16,10 @@ mkdir -p "$contents"/{MacOS,Helpers,Resources}
 cp app/Info.plist "$contents/"
 cp -R ui "$contents/Resources/"
 cp "${CARGO_TARGET_DIR:-target}/release/arraycraft" "$contents/Helpers/arraycraft"
-/usr/bin/swift app/Icon.swift "$stage/ArrayCraft.iconset"
+app/compile-swift.sh -swift-version 5 app/Icon.swift -o "$stage/MakeIcon"
+"$stage/MakeIcon" "$stage/ArrayCraft.iconset"
 iconutil -c icns "$stage/ArrayCraft.iconset" -o "$contents/Resources/ArrayCraft.icns"
-/usr/bin/swiftc -O -swift-version 5 app/main.swift app/Solver.swift -o "$contents/MacOS/ArrayCraft"
+app/compile-swift.sh -O -swift-version 5 app/main.swift app/Solver.swift -o "$contents/MacOS/ArrayCraft"
 codesign --force --sign - --identifier com.xingxingrealzyx.arraycraft.cli "$contents/Helpers/arraycraft"
 codesign --force --sign - "$bundle"
 codesign --verify --strict --deep "$bundle"

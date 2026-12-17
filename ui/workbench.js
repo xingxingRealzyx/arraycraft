@@ -161,6 +161,7 @@ function status(state, msg = '') {
         : ''),
   )
   for (const el of [saveButton, $('export'), $('record'), $('model'), $('add')]) el.disabled = !ok
+  $('pcbImport').disabled = !ok || !project?.microphone
   undoButton.disabled = !project || (!undoStack.length && ok)
   if (ok) $('add').disabled = project.elements.length >= 256
   if (!ok) showMenu(false)
@@ -209,6 +210,14 @@ function update(make, mode, dialog) {
   analysis = analyze(make, mode, dialog)
   return analysis
 }
+// Preserve board identity across JSON save/reload. Rust validates the original bytes first.
+function checkBoardIntegers(board) {
+  const integers = [board.revision, board.thickness_nm, board.library_revision ?? 0]
+  for (const placement of board.placements)
+    integers.push(...placement.origin_nm, placement.rotation_deg)
+  if (!integers.every(Number.isSafeInteger))
+    throw new Error('PCB 数据超出界面可精确保存的整数范围。')
+}
 async function analyze(make, mode = 'edit', dialog = null) {
   const rev = ++revision
   status('busy')
@@ -221,6 +230,7 @@ async function analyze(make, mode = 'edit', dialog = null) {
     const p = next.raw == null ? next.p : JSON.parse(next.raw)
     if (p.microphone && !Number.isSafeInteger(p.microphone.library_revision))
       throw new Error('库修订号超出界面可精确保存的整数范围')
+    if (p.pcb) checkBoardIntegers(p.pcb.board)
     p.focus_mm ??= null
     p.elements = p.elements.map((e) => ({ ...defaults, ...e }))
     if (mode === 'load') {
@@ -246,7 +256,7 @@ async function analyze(make, mode = 'edit', dialog = null) {
     render()
     markDirty(json(project) !== saved)
     status('ready')
-    if (mode === 'load') plots.fit()
+    if (mode === 'load' || dialog === $('pcbDialog')) plots.fit()
   } catch (e) {
     if (rev !== revision) return
     if ((mode === 'load' || dialog) && project) {
@@ -292,6 +302,17 @@ function render() {
   write('maxHz', hz(max))
   const m = project.microphone,
     response = report.common_response
+  $('pcbPrerequisite').hidden = !!m
+  $('pcbSource').hidden = !project.pcb
+  if (project.pcb) {
+    const { board, channels } = project.pcb
+    const source = $('pcbSource')
+    source.classList.toggle('modified', !report.pcb_matches)
+    source.textContent =
+      'PCB #' + board.revision + ' · ' +
+      (report.pcb_matches ? channels.length + ' 声道 · 顺序按 WAV' : '位置或通道顺序已修改')
+    source.title = 'PCB SHA-256 ' + board.board_sha256 + '\nWAV 1…' + channels.length + ' · ' + channels.join(', ')
+  }
   write(
     'modelName',
     m?.mpn || (project.elements.every((e) => e.pattern === 'omni') ? '理想全向麦克风' : '自定义指向性'),
@@ -656,7 +677,9 @@ $('import').onclick = async () => {
     const m = JSON.parse((await call('profile', f.text)).text)
     if (!Number.isSafeInteger(m.library_revision)) throw new Error('库修订号超出界面可精确保存的整数范围')
     const elements = project.elements.map((e) => ({ ...e, pattern: m.pattern, axis: m.axis }))
-    await change({ elements, microphone: m }, shape, $('modelDialog'))
+    const p = { ...project, elements, microphone: m }
+    delete p.pcb
+    await update(() => ({ p, layout: shape }), 'edit', $('modelDialog'))
   } catch (e) {
     notice(e.message, '无法导入模型')
   }
@@ -664,12 +687,16 @@ $('import').onclick = async () => {
 $('ideal').onclick = () => {
   const p = clone(project)
   delete p.microphone
+  delete p.pcb
   for (const e of p.elements) e.pattern = 'omni'
   update(() => ({ p, layout: shape }), 'edit', $('modelDialog'))
 }
 
+let audioJob = 0
+$('audioDialog').addEventListener('close', () => ++audioJob)
 function audioState(busy = false) {
   const r = recording?.report
+  const located = Number.isFinite(r?.azimuth_deg) && !r.location_error
   write(
     'audioHint',
     '请选择 ' +
@@ -683,18 +710,22 @@ function audioState(busy = false) {
     'audioMeta',
     r
       ? (r.frames / r.sample_rate_hz).toFixed(2) +
-          ' s · ' +
-          r.pairs +
-          ' 对通道 · ' +
-          r.band_hz.map(hz).join(' – ')
+          ' s · ' + (located ? r.pairs + ' 对通道 · ' + r.band_hz.map(hz).join(' – ') : '录音已读取')
       : 'PCM 或浮点 WAV',
   )
-  write('doa', r ? r.azimuth_deg + '°' : '—')
-  const details = ['按工程方位 ' + project.azimuth_deg + '° 导出单声道音频。']
-  if (r?.alternatives_deg.length) details.push('其他候选方位 ' + r.alternatives_deg.join('°、') + '°')
+  write('doa', located ? r.azimuth_deg + '°' : r ? '无法定位' : '—')
+  const focus = project.focus_mm ? '聚焦距离 ' + project.focus_mm + ' mm' : '远场'
+  const details = [
+    '导出目标为工程方位 ' + project.azimuth_deg + '°，俯仰 ' + project.elevation_deg + '°，' + focus + '。',
+  ]
+  if (r?.location_error) details.push(r.location_error + '。仍可按工程目标导出。')
+  if (r?.alternatives_deg?.length) details.push('其他候选方位 ' + r.alternatives_deg.join('°、') + '°')
   if (r) details.push(...r.warnings)
   write('micInfo', busy ? '正在处理录音…' : details.join('\n'))
-  $('steer').disabled = $('beam').disabled = busy || !r
+  $('steer').disabled = busy || !located
+  $('calibrate').disabled = busy || !r
+  $('spatial').disabled = busy || !r
+  $('beam').disabled = busy || !r
   $('choose').disabled = busy
 }
 $('record').onclick = () => {
@@ -703,14 +734,17 @@ $('record').onclick = () => {
 }
 $('choose').onclick = async () => {
   const current = project
+  const job = ++audioJob
+  recording = null
   audioState(true)
   try {
-    const f = await call('locate', json(current))
-    if (f && current === project) recording = { name: f.name, report: JSON.parse(f.text) }
+    const f = await call('inspect-audio', json(current))
+    if (f && job === audioJob && current === project)
+      recording = { id: f.id, name: f.name, report: JSON.parse(f.text) }
   } catch (e) {
-    notice(e.message, '声源定位失败')
+    if (job === audioJob) notice(e.message, '无法读取录音')
   } finally {
-    audioState()
+    if (job === audioJob) audioState()
   }
 }
 $('steer').onclick = () =>
@@ -720,20 +754,194 @@ $('steer').onclick = () =>
     $('audioDialog'),
   )
 $('beam').onclick = async () => {
+  const job = ++audioJob
   audioState(true)
   let exported
   try {
-    const result = await call('beamform', json(project))
+    const result = await call('beamform', json(project), String(recording.id))
     if (result) {
       const clips = JSON.parse(result.text).beam.clipped_samples
       exported = '已导出 ' + result.name + ' · ' + clips + ' 个削波样本'
     }
   } catch (e) {
-    notice(e.message, '无法导出音频')
+    if (job === audioJob) notice(e.message, '无法导出音频')
   } finally {
-    audioState()
+    if (job === audioJob) audioState()
   }
-  if (exported) write('audioMeta', exported)
+  if (job === audioJob && exported) write('audioMeta', exported)
+}
+// Calibration uses a measured direction, never the automatic DOA or a beam target.
+{
+  const dialog = $('calDialog')
+  const az = $('calAz'),
+    el = $('calEl')
+  const run = $('calPreview'),
+    apply = $('calApply'),
+    confirm = $('calConfirmed')
+  let token = 0,
+    preview,
+    busy = false,
+    applying = false
+  const validAngles = () =>
+    [az, el].every((field) => field.validity.valid && Number.isFinite(field.valueAsNumber))
+  const sameInputs = (job) =>
+    dialog.open &&
+    $('audioDialog').open &&
+    job?.token === token &&
+    job.project === project &&
+    job.recording === recording &&
+    job.revision === revision &&
+    job.azimuth === az.value &&
+    job.elevation === el.value
+  function state() {
+    run.disabled = busy || !validAngles() || !recording
+    run.classList.toggle('primary', !preview)
+    apply.disabled = busy || !confirm.checked || !sameInputs(preview)
+    confirm.disabled = az.disabled = el.disabled = busy
+    for (const b of dialog.querySelectorAll('.close')) b.disabled = applying
+    write('calPreview', busy && !applying ? '正在估计…' : '预览校准')
+    write('calApply', applying ? '正在应用…' : '应用校准')
+  }
+  function clear(message = '', error = '') {
+    ++token
+    preview = null
+    confirm.checked = false
+    $('calReview').hidden = true
+    $('calHint').hidden = !!error
+    $('calRows').replaceChildren()
+    $('calError').hidden = !error
+    $('calStatus').hidden = !message
+    write('calStatus', message)
+    write('calReason', error)
+    state()
+  }
+  function show(result) {
+    const rows = $('calRows')
+    const reference = project.elements.find((e) => e.weight > 0)?.id
+    if (
+      result.format !== 'arraycraft.calibration/1' ||
+      result.frames !== recording.report.frames ||
+      result.sample_rate_hz !== project.sample_rate_hz ||
+      result.reference !== reference ||
+      result.rows.length !== project.elements.length ||
+      result.design.elements.length !== project.elements.length
+    )
+      throw Error('预览与当前工程或录音不符，请重新选择 WAV。')
+    for (const [i, row] of result.rows.entries()) {
+      const source = project.elements[i],
+        updated = result.design.elements[i]
+      if (
+        row.id !== source.id ||
+        row.id !== updated.id ||
+        row.enabled !== source.weight > 0 ||
+        row.gain_db !== updated.gain_db ||
+        row.delay_us !== updated.delay_us ||
+        !Number.isFinite(row.delay_us) ||
+        !Number.isFinite(row.gain_db) ||
+        (row.enabled
+          ? !Number.isFinite(row.correlation) || row.correlation < 0 || row.correlation > 1
+          : row.correlation != null ||
+            source.gain_db !== row.gain_db ||
+            source.delay_us !== row.delay_us)
+      )
+        throw Error('校准结果与工程声道不匹配，请重新预览。')
+      const tr = rows.insertRow()
+      const ref = row.id === reference
+      tr.className = ref ? 'reference' : row.enabled ? '' : 'inactive'
+      tr.insertCell().textContent = row.id
+      tr.insertCell().textContent = ref ? '参考' : row.enabled ? '启用' : '停用'
+      for (const value of [row.gain_db, row.delay_us, row.correlation]) {
+        const cell = tr.insertCell()
+        cell.textContent = value == null ? '—' : value.toFixed(3)
+        if (value != null) cell.title = String(value)
+      }
+    }
+    $('calWarnings').hidden = !result.warnings.length
+    write('calWarnings', result.warnings.join('\n'))
+    $('calTable').scrollTop = 0
+    $('calHint').hidden = true
+    $('calReview').hidden = false
+  }
+  $('calibrate').onclick = () => {
+    if (!recording || !ready()) return
+    const { frames, sample_rate_hz, channels } = recording.report
+    write('calFile', recording.name)
+    write(
+      'calMeta',
+      channels.length + ' 通道  ·  ' + hz(sample_rate_hz) + '  ·  ' + frames.toLocaleString() + ' 帧',
+    )
+    write('calReference', '参考声道  ' + (project.elements.find((e) => e.weight > 0)?.id || '—'))
+    busy = false
+    az.value = el.value = ''
+    clear()
+    dialog.showModal()
+    az.focus()
+  }
+  dialog.onclose = () => {
+    if (!dialog.open) clear()
+  }
+  dialog.oncancel = (event) => {
+    if (applying) event.preventDefault()
+  }
+  confirm.onchange = state
+  az.oninput = el.oninput = () => {
+    const stale = !!preview || !$('calStatus').hidden
+    clear(stale ? '已知方向已更改，请重新预览。' : '')
+  }
+  run.onclick = async () => {
+    if (busy || !validAngles() || !recording) return
+    busy = true
+    clear()
+    const job = {
+      token,
+      project,
+      revision,
+      recording,
+      azimuth: az.value,
+      elevation: el.value,
+      request: json({
+        id: recording.id,
+        azimuth_deg: az.valueAsNumber,
+        elevation_deg: el.valueAsNumber,
+      }),
+    }
+    try {
+      const reply = await call('calibrate', json(project), job.request)
+      if (!sameInputs(job)) return
+      const result = JSON.parse(reply.text)
+      show(result)
+      preview = { ...job, design: result.design }
+    } catch (error) {
+      if (sameInputs(job)) {
+        busy = false
+        clear('', error.message)
+      }
+    } finally {
+      if (token === job.token) {
+        busy = false
+        state()
+      }
+    }
+  }
+  apply.onclick = async () => {
+    if (!confirm.checked || busy || !sameInputs(preview)) return
+    const job = preview
+    busy = applying = true
+    state()
+    try {
+      // Check the host-owned file identity again after the review interval.
+      await call('check-recording', '', job.request)
+      if (!sameInputs(job)) throw Error('录音或工程已更改，请重新预览。')
+      await update(() => ({ p: job.design, layout: shape }), 'edit', dialog)
+      if (!dialog.open) $('audioDialog').close()
+    } catch (error) {
+      if (dialog.open) clear('', error.message)
+    } finally {
+      applying = busy = false
+      confirm.checked = false
+      state()
+    }
+  }
 }
 status('busy')
 loadFile('example').then(() => {

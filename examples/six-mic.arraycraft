@@ -1,0 +1,120 @@
+{
+  "format": "arraycraft/1",
+  "name": "六麦环形阵列",
+  "speed_m_s": 343.0,
+  "frequency_hz": 4000.0,
+  "sample_rate_hz": 48000,
+  "azimuth_deg": 0.0,
+  "elevation_deg": 0.0,
+  "focus_mm": null,
+  "elements": [
+    {
+      "id": "M1",
+      "position_mm": [
+        25.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "pattern": "omni",
+      "gain_db": 0.0,
+      "phase_deg": 0.0,
+      "delay_us": 0.0,
+      "weight": 1.0
+    },
+    {
+      "id": "M2",
+      "position_mm": [
+        12.500000000000004,
+        21.650635094610966,
+        0.0
+      ],
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "pattern": "omni",
+      "gain_db": 0.0,
+      "phase_deg": 0.0,
+      "delay_us": 0.0,
+      "weight": 1.0
+    },
+    {
+      "id": "M3",
+      "position_mm": [
+        -12.499999999999996,
+        21.65063509461097,
+        0.0
+      ],
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "pattern": "omni",
+      "gain_db": 0.0,
+      "phase_deg": 0.0,
+      "delay_us": 0.0,
+      "weight": 1.0
+    },
+    {
+      "id": "M4",
+      "position_mm": [
+        -25.0,
+        3.061616997868383e-15,
+        0.0
+      ],
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "pattern": "omni",
+      "gain_db": 0.0,
+      "phase_deg": 0.0,
+      "delay_us": 0.0,
+      "weight": 1.0
+    },
+    {
+      "id": "M5",
+      "position_mm": [
+        -12.50000000000001,
+        -21.65063509461096,
+        0.0
+      ],
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "pattern": "omni",
+      "gain_db": 0.0,
+      "phase_deg": 0.0,
+      "delay_us": 0.0,
+      "weight": 1.0
+    },
+    {
+      "id": "M6",
+      "position_mm": [
+        12.500000000000004,
+        -21.650635094610966,
+        0.0
+      ],
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "pattern": "omni",
+      "gain_db": 0.0,
+      "phase_deg": 0.0,
+      "delay_us": 0.0,
+      "weight": 1.0
+    }
+  ]
+}

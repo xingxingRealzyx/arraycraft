@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'"
+    />
+    <title>ArrayCraft</title>
+    <link rel="stylesheet" href="workbench.css" />
+  </head>
+  <body data-state="starting">
+    <header>
+      <img class="brand" alt="" src="mark.svg" /><b>ArrayCraft</b><i></i>
+      <input id="name" aria-label="工程名称" maxlength="120" title="编辑工程名称" value="六麦环形阵列" />
+      <span id="changed" hidden title="尚未保存">●</span>
+      <div class="space"></div>
+      <button data-command="new" data-icon="plus">新建</button>
+      <button data-command="open" data-icon="open">打开</button>
+      <button data-command="save" data-icon="save">保存</button>
+      <i></i>
+      <button id="record" data-icon="audio">录音验证</button>
+      <div class="actions">
+        <button id="export" class="primary" data-icon="export" aria-expanded="false">
+          导出<span class="chevron"></span>
+        </button>
+        <div id="exports" hidden>
+          <button data-output="report">分析报告 · JSON</button>
+          <button data-output="positions">阵元坐标 · CSV</button>
+          <button data-output="pattern">方向图 · CSV</button>
+          <button data-output="header">延时与滤波参数 · C / C++</button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <aside id="settings">
+        <section>
+          <h2>阵列几何<button class="link" id="reset">重置</button></h2>
+          <div id="geometry">
+            <button data-shape="line">线阵</button><button data-shape="ring" class="on">圆阵</button>
+            <button data-shape="grid">面阵</button><button data-shape="custom">自由</button>
+          </div>
+          <label id="amount"
+            >阵元数量<span><input type="number" id="count" min="1" max="256" value="6" />路</span></label
+          >
+          <label id="gridShape" hidden
+            >行数 × 列数<span
+              ><input id="rows" aria-label="行" type="number" min="1" max="256" value="2" />×<input
+                id="cols"
+                aria-label="列"
+                type="number"
+                min="1"
+                max="256"
+                value="3" /></span
+          ></label>
+          <label id="radius"
+            >阵列半径<span
+              ><input id="radius_mm" type="number" min="0.000001" step="any" value="25" />mm</span
+            ></label
+          >
+          <label id="spacing" hidden
+            >阵元间距<span
+              ><input id="spacing_mm" type="number" min="0.000001" step="any" value="20" />mm</span
+            ></label
+          >
+          <p id="customHint" hidden>拖动阵元或选择下方通道，编辑声孔的三维坐标。</p>
+        </section>
+        <section>
+          <h2>传播与采样</h2>
+          <label
+            >传播速度<span><input type="number" id="speed_m_s" min="0.001" step="any" />m/s</span></label
+          >
+          <label
+            >采样率<span><input type="number" id="sample_rate_hz" min="1" step="1" />Hz</span></label
+          >
+        </section>
+        <section>
+          <h2>波束指向</h2>
+          <div class="segments">
+            <button id="far" class="on">远场</button><button id="near">近场聚焦</button>
+          </div>
+          <label id="focal" hidden
+            >聚焦距离<span
+              ><input type="number" id="focus_mm" value="500" min="0.001" step="any" />mm</span
+            ></label
+          >
+          <label
+            >方位角<span
+              ><input type="number" id="azimuth_deg" min="-36000" max="36000" step="any" />°</span
+            ></label
+          >
+          <label
+            >俯仰角<span
+              ><input type="number" id="elevation_deg" min="-90" max="90" step="any" />°</span
+            ></label
+          >
+          <label
+            >分析频率<span
+              ><input type="number" id="frequency_hz" min="0.001" step="any" />Hz</span
+            ></label
+          >
+          <input type="range" min="0" max="1000" id="freqSlider" aria-label="对数频率" />
+          <div class="limits"><small id="minHz">100 Hz</small><small id="maxHz">24 kHz</small></div>
+        </section>
+        <section>
+          <h2>阵元模型</h2>
+          <div class="model-line">
+            <span class="dot"></span><strong id="modelName">理想全向麦克风</strong
+            ><button class="link" id="model">导入…</button>
+          </div>
+          <p id="reference">以声孔为坐标基准</p>
+        </section>
+      </aside>
+      <article>
+        <div id="scene">
+          <canvas id="plan" aria-label="阵列平面。拖动阵元调整位置，单击空白区域更改指向"></canvas>
+          <canvas id="surface" hidden aria-label="三维方向图，可拖动旋转"></canvas>
+          <div class="canvasTools">
+            <div class="segments">
+              <button class="on" id="planTab">阵列平面</button><button id="sphereTab">三维波束</button>
+            </div>
+            <div class="space"></div>
+            <button title="撤销编辑" data-command="undo" data-icon="undo"></button
+            ><button title="缩小" id="zoomOut" data-icon="minus"></button>
+            <button title="放大" id="zoomIn" data-icon="plus"></button
+            ><button title="适合画布" id="fit" data-icon="fit"></button>
+          </div>
+          <span id="hint">拖动阵元以调整</span>
+        </div>
+        <section id="lower">
+          <div class="tabs">
+            <button class="on" id="channelTab">阵元通道</button><button id="sweepTab">频率扫描</button>
+            <div class="space"></div>
+            <button id="add" class="link" data-icon="plus">添加阵元</button
+            ><small id="sweepLabel" hidden>半功率波束宽度（°）</small>
+          </div>
+          <div id="tableBox">
+            <table>
+              <thead>
+                <tr>
+                  <th>通道</th>
+                  <th>X (mm)</th>
+                  <th>Y (mm)</th>
+                  <th>Z (mm)</th>
+                  <th>增益 (dB)</th>
+                  <th>权重</th>
+                  <th>延时 (µs)</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="channels"></tbody>
+            </table>
+          </div>
+          <div id="chartBox" hidden><canvas id="sweep" aria-label="频率与半功率波束宽度"></canvas></div>
+        </section>
+      </article>
+      <aside id="results">
+        <section id="patternBox">
+          <h2>
+            方向图
+            <div class="segments">
+              <button class="on" id="horizontal">水平</button><button id="vertical">俯仰</button>
+            </div>
+          </h2>
+          <canvas id="polar" aria-label="归一化方向图"></canvas>
+          <p id="probe">归一化响应　0 … −40 dB</p>
+        </section>
+        <section id="metrics">
+          <div>主瓣方位<strong id="peak">—</strong></div>
+          <div>半功率波束宽度<strong id="width">—</strong></div>
+          <div>阵列孔径<strong id="aperture">—</strong></div>
+          <div title="按最大有效近邻间距估算，仅供检查空间混叠">
+            半波长参考频率<strong id="limit">—</strong>
+          </div>
+        </section>
+        <section id="delayBox">
+          <h2>通道补偿<small>延时 µs</small></h2>
+          <div id="delays"></div>
+        </section>
+      </aside>
+    </main>
+    <footer>
+      <button id="status" aria-live="polite">正在初始化</button><i></i><span id="detail"></span>
+      <div class="space"></div>
+      <span id="scope">理想模型　·　无混响与互耦</span>
+    </footer>
+    <dialog id="channelEditor">
+      <form id="edit">
+        <h2>
+          <span id="channelTitle"></span
+          ><button type="button" class="close" data-icon="close" aria-label="取消"></button>
+        </h2>
+        <section>
+          <label>声孔坐标 X / Y / Z (mm)<span id="xyz"></span></label>
+          <label>指向轴 X / Y / Z<span id="axis"></span></label>
+          <label
+            >指向性<select id="directivity">
+              <option value="omni">全向</option>
+              <option value="cardioid">心形</option>
+            </select></label
+          >
+          <label
+            >增益<span
+              ><input id="gain" type="number" step="any" min="-160" max="160" required />dB</span
+            ></label
+          >
+          <label
+            >通道相位<span><input id="phase" type="number" step="any" required />°</span></label
+          >
+          <label
+            >通道延迟<span><input id="lag" type="number" step="any" required />µs</span></label
+          >
+          <label
+            >权重<span><input id="weight" type="number" step="any" min="0" required /></span
+          ></label>
+          <p id="channelTip">修改坐标后将切换至自由阵列。</p>
+        </section>
+        <div class="dialogActions">
+          <button type="button" id="remove">移除</button>
+          <div class="space"></div>
+          <button type="button" class="close">取消</button
+          ><button id="applyChannel" class="primary">应用</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="modelDialog">
+      <h2>阵元模型<button class="close" data-icon="close" aria-label="关闭"></button></h2>
+      <section>
+        <p id="modelInfo"></p>
+        <div class="panel">
+          <strong>公共库麦克风模型</strong>
+          <p>
+            同一型号应用到所有通道，保持声孔位置。仅在有数据的频段应用公共频响，通道间相对时延保持不变。
+          </p>
+          <code>craft.microphone/1</code>
+        </div>
+        <p id="modelOrigin"></p>
+      </section>
+      <div class="dialogActions">
+        <button id="ideal">使用理想模型</button>
+        <div class="space"></div>
+        <button id="import" class="primary">导入模型文件</button>
+      </div>
+    </dialog>
+    <dialog id="audioDialog">
+      <h2>录音验证<button class="close" data-icon="close" aria-label="关闭"></button></h2>
+      <section>
+        <p id="audioHint"></p>
+        <div class="panel">
+          <div>
+            <strong id="audioFile">尚未选择录音</strong>
+            <p id="audioMeta"></p>
+          </div>
+          <button class="link" id="choose">选择 WAV</button>
+        </div>
+        <div class="angle">水平声源方位<strong id="doa">—</strong></div>
+        <p id="micInfo">使用同步远场录音。导出音频沿用工程的波束方向。</p>
+      </section>
+      <div class="dialogActions">
+        <button id="steer" disabled>应用方位</button>
+        <div class="space"></div>
+        <button id="beam" disabled class="primary">导出波束音频</button>
+      </div>
+    </dialog>
+    <dialog id="notice">
+      <h2>
+        <span id="noticeTitle">分析提示</span
+        ><button class="close" data-icon="close" aria-label="关闭"></button>
+      </h2>
+      <section><p id="message"></p></section>
+      <div class="dialogActions">
+        <button id="noticeCancel" class="close">取消</button
+        ><button id="noticeOK" class="primary">确定</button>
+      </div>
+    </dialog>
+    <script src="plots.js"></script>
+    <script src="workbench.js"></script>
+  </body>
+</html>

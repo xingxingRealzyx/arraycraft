@@ -1,0 +1,90 @@
+# ArrayCraft
+
+用一套阵列数学引擎做几何设计、方向图分析和麦克风录音验证。桌面工作台和命令行共用 Rust 计算代码。工程、音频与结果均保留在本地。
+
+## 快速试用
+
+在 macOS 13 或更高版本上准备 Rust 1.88+、Xcode 命令行工具和 Python 3。以下命令从仓库根目录运行。首次构建需要获取 Cargo.lock 中锁定的依赖。
+
+```sh
+app/build.sh
+python3 tests/recordings.py --demo
+open dist/ArrayCraft.app
+```
+
+构建脚本使用本机架构和临时签名。工作台默认打开[六麦圆阵](examples/six-mic.arraycraft)，半径 25 mm，采样率 48 kHz，分析频率 4 kHz。点击平面图空白处可改变目标方位，拖动阵元可改变声孔位置。选择通道行可编辑 Z 坐标、朝向、增益、相位、延时和权重。点击「三维波束」后可拖动旋转，点击扫频曲线可切换频点。
+
+在「录音验证」中打开 `dist/演示录音-37deg.wav`。该文件是带噪声的合成平面波。先查看定位结果，再点击「应用方位」，即可把工程指向声源。再次打开验证窗口可按当前设计导出单声道 WAV。定位不会自动覆盖工程的波束方向。
+
+## 同一孔径下的取舍
+
+运行[几何比较算例](examples/compare.rs)可调整最大阵元间距和分析频率。保持声速 343 m/s、六个理想全向阵元、等权、远场正 X 指向。
+
+```sh
+cargo run --release --locked --example compare -- 50 4000
+```
+
+| 布局 | 水平半功率宽度 | 最高副瓣相对主峰 | 半波长参考频率 |
+|---|---:|---:|---:|
+| 线阵，间距 10 mm | 79.7° | 0.00 dB | 17.15 kHz |
+| 2×3 面阵，间距约 22.36 mm | 102.2° | −9.70 dB | 7.67 kHz |
+| 圆阵，半径 25 mm | 71.6° | −6.73 dB | 6.86 kHz |
+
+这组条件下圆阵的主瓣最窄，面阵的副瓣更低。线阵有前后等高峰，单次测量无法区分这两个方向。半波长参考频率由启用阵元的最大近邻距离估算。它用于提示空间采样风险，实际选择还要看工作频带、扫描角度、尺寸和安装条件。
+
+## 脚本与命令行
+
+CLI 可单独构建。工程是带版本号的 UTF-8 JSON 文件。坐标单位为 mm，使用声孔或等效相位中心。通道顺序对应录音声道，方位角从 +X 向 +Y 逆时针增加。标准输入用 `-` 表示。
+
+```sh
+cargo build --release --locked
+bin=target/release/arraycraft
+"$bin" example > target/demo.arraycraft
+printf '%s\n' '{"kind":"grid","rows":2,"cols":3,"spacing_mm":15}' | "$bin" geometry -
+"$bin" analyze target/demo.arraycraft > target/analysis.json
+"$bin" header target/demo.arraycraft > target/arraycraft_beam.h
+```
+
+- `geometry` 返回可直接填入工程 elements 的阵元数组，支持线阵、圆阵、面阵与任意三维坐标。数学引擎最多分析 256 个阵元。
+- `analyze` 生成水平和俯仰截面、球面采样、49 点扫频、通道系数和风险提示。报告包含软件版本和规范化工程的 SHA-256。桌面端还能导出阵元与方向图 CSV。
+- `locate` 对 2 至 32 个同步声道估计单一水平远场声源方位，输出候选方向和歧义提示。`beamform` 采用分数延时滤波和加权求和。`header` 输出可编译的 C/C++ 参考实现。
+- 计算模型为均匀介质中的相干标量波，支持近场球面聚焦和远场真延时。尚未包含房间反射、外壳绕射、阵元互耦和电磁极化。天线全波计算交由 EMCraft。当前录音测试为合成数据，实物开发仍需通道校准和环境测量。
+
+详见[阵列数学与验证范围](docs/math.md)、[麦克风录音和固件说明](docs/microphone.md)。
+
+## 公共库
+
+PCBCraft-Library 维护器件与可选模型。PCBCraft 使用符号与封装，CircuitCraft 和 EMCraft 可通过公共库 SDK 提取标称元件参数。ArrayCraft 读取 `craft.microphone/1` 快照，独立工程无需安装另外三款软件。缺少型号数据时可直接使用理想阵元实验。
+
+已复核的麦克风可由公共库命令 `craft-library microphone ROOT ID` 导出。工作台的「导入模型文件」或下列 CLI 步骤将同一型号绑定到所有通道。绑定保留现有声孔位置、权重与通道修正，采用型号的方向性和初始声轴。装配旋转可在通道中调整。模型内的声孔偏移相对封装原点，不能再叠加到声孔坐标上。
+
+```sh
+"$bin" profile microphone.json
+"$bin" bind examples/six-mic.arraycraft microphone.json > target/bound.arraycraft
+"$bin" analyze target/bound.arraycraft > target/bound.json
+```
+
+快照包含型号、来源、库修订号、库及模型摘要、声孔、声轴与可选频响。报告按频率插值公共相对增益和展开相位，频带外给出提示。公共因子在归一化方向图中抵消。同一形状的方向图不能证明实物灵敏度相同。来源审核和文件一致性检查由公共库维护，导入单个交换文件只校验结构和取值。
+
+## 设计与验证
+
+[FigCraft 原生设计文件](docs/design/ArrayCraft.figcraft)包含七页可编辑画面。[页面说明](docs/design/README.md)记录了工作台、录音、参数、导出和告警状态。ui 目录是 macOS 应用内实际运行的资源，依赖本地 Swift 消息接口。
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo build --locked --release
+python3 tests/recordings.py
+tests/macos.sh
+```
+
+录音脚本遍历 12 个方位和 4 种整型 PCM 位深。macOS 测试在临时副本中启动 AppKit 与 WKWebView，验证内置求解器、四张图、转向、撤销和布局切换。可通过环境变量 ARRAYCRAFT_SCREENSHOT 和 ARRAYCRAFT_SPHERE_SCREENSHOT 指定 PNG 保存路径。
+
+另有桌面交互测试，文件选择由测试替代，计算使用真实 release CLI。需要 Node.js、Playwright 和 Chromium。
+
+```sh
+npm install --prefix target/browser-tests playwright@1.56.0
+target/browser-tests/node_modules/.bin/playwright install chromium
+NODE_PATH="$PWD/target/browser-tests/node_modules" node tests/ui.cjs
+```

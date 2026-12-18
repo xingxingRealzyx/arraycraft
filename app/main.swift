@@ -326,6 +326,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
         let app = submenu("ArrayCraft")
         app.addItem(withTitle: "关于 ArrayCraft", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "检查更新…", action: #selector(checkUpdates), keyEquivalent: "").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 ArrayCraft", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 ArrayCraft", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -348,6 +349,32 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         windows.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         NSApp.windowsMenu = windows
         NSApp.mainMenu = bar
+    }
+
+    private var updater: Process?
+
+    @objc private func checkUpdates() {
+        if let running = updater, running.isRunning {
+            NSRunningApplication(processIdentifier: running.processIdentifier)?.activate(options: [])
+            return
+        }
+        // Never launch a command from PATH, the workspace or a linked file.
+        let helper = Bundle.main.bundleURL.resolvingSymlinksInPath()
+            .appendingPathComponent("Contents/MacOS/craft-updater-gui")
+        let process = Process()
+        process.executableURL = helper
+        process.arguments = ["--product", "arraycraft"]
+        do {
+            guard helper.resolvingSymlinksInPath() == helper else { throw CocoaError(.fileReadInvalidFileName) }
+            try process.run()
+            updater = process
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "缺少更新工具"
+            alert.informativeText = "此版本未包含可用的更新工具，请使用完整的套件预览包。"
+            alert.addButton(withTitle: "确定")
+            alert.beginSheetModal(for: window)
+        }
     }
 
     @objc private func command(_ item: NSMenuItem) {

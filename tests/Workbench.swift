@@ -33,6 +33,9 @@ private func recordingWAV(horizontal: Bool = false) -> Data {
 
 @MainActor
 func verifyWorkbench(_ web: WKWebView) {
+    let update = NSApp.mainMenu?.items.first?.submenu?.item(at: 1)
+    precondition(update?.title == "检查更新…" && update?.target is Desktop)
+    precondition(update?.action == NSSelectorFromString("checkUpdates"))
     Task { @MainActor in
         do {
             try await Task.detached { try verifySolver() }.value

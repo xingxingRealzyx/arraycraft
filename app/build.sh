@@ -19,7 +19,7 @@ cp "${CARGO_TARGET_DIR:-target}/release/arraycraft" "$contents/Helpers/arraycraf
 app/compile-swift.sh -swift-version 5 app/Icon.swift -o "$stage/MakeIcon"
 "$stage/MakeIcon" "$stage/ArrayCraft.iconset"
 iconutil -c icns "$stage/ArrayCraft.iconset" -o "$contents/Resources/ArrayCraft.icns"
-app/compile-swift.sh -O -swift-version 5 app/main.swift app/Solver.swift -o "$contents/MacOS/ArrayCraft"
+app/compile-swift.sh -target "$(uname -m)-apple-macosx${MACOSX_DEPLOYMENT_TARGET}" -O -swift-version 5 app/main.swift app/Solver.swift -o "$contents/MacOS/ArrayCraft"
 codesign --force --sign - --identifier com.xingxingrealzyx.arraycraft.cli "$contents/Helpers/arraycraft"
 codesign --force --sign - "$bundle"
 codesign --verify --strict --deep "$bundle"

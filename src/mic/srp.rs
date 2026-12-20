@@ -84,6 +84,13 @@ fn at_lag(gcc: &[C], lag: f64) -> f64 {
 }
 
 pub(super) fn estimate(p: &Project, audio: &Recording) -> Result<MicReport, String> {
+    estimate_checked(p, audio).map(|(report, _)| report)
+}
+
+pub(super) fn estimate_checked(
+    p: &Project,
+    audio: &Recording,
+) -> Result<(MicReport, bool), String> {
     let fs = p.sample_rate_hz as f64;
     let n = p.elements.len();
     let win = 1 << audio.frames.min(2048).ilog2();
@@ -181,10 +188,12 @@ pub(super) fn estimate(p: &Project, audio: &Recording) -> Result<MicReport, Stri
     if !alternatives.is_empty() {
         warnings.push("存在接近的方向峰，单一方位不足以排除多解".into());
     }
-    if effective_bins < 8.0 * pairs as f64 {
+    let narrow = effective_bins < 8.0 * pairs as f64;
+    if narrow {
         warnings.push("有效频带过窄，单音可能产生多个方向峰".into());
     }
-    if score < 0.2 || srp.iter().all(|&x| score - x < 0.02) {
+    let weak = score < 0.2 || srp.iter().all(|&x| score - x < 0.02);
+    if weak {
         warnings.push("方向峰弱或不突出，请检查同步、信噪比与几何尺寸".into());
     }
     if spans > MAX_WINDOWS {
@@ -193,11 +202,11 @@ pub(super) fn estimate(p: &Project, audio: &Recording) -> Result<MicReport, Stri
     if p.focus_mm.is_some() || p.elevation_deg != 0.0 {
         warnings.push("定位按水平远场计算，近场或俯仰方向可能有偏差".into());
     }
-    if nearest
+    let missing = nearest
         .iter()
         .zip(&p.elements)
-        .any(|(d, e)| e.weight > 0. && !d.is_finite())
-    {
+        .any(|(d, e)| e.weight > 0. && !d.is_finite());
+    if missing {
         warnings.push("部分声道缺少有效水平基线或信号，定位已跳过这些通道".into());
     }
     if nearest
@@ -206,19 +215,23 @@ pub(super) fn estimate(p: &Project, audio: &Recording) -> Result<MicReport, Stri
     {
         warnings.push("定位频带上沿存在最近邻间距超过半波长的阵元，需复核空间混叠".into());
     }
-    Ok(MicReport {
-        format: "arraycraft.microphone/1",
-        sample_rate_hz: p.sample_rate_hz,
-        frames: audio.frames,
-        channels: p.elements.iter().map(|e| e.id.clone()).collect(),
-        azimuth_deg: peak as f64,
-        alternatives_deg: alternatives.into_iter().map(|a| a as f64).collect(),
-        score,
-        srp,
-        band_hz: [low as f64 * hz, high as f64 * hz],
-        pairs,
-        windows,
-        warnings,
-        beam: None,
-    })
+    let ambiguous = line || !alternatives.is_empty() || narrow || weak || missing;
+    Ok((
+        MicReport {
+            format: "arraycraft.microphone/1",
+            sample_rate_hz: p.sample_rate_hz,
+            frames: audio.frames,
+            channels: p.elements.iter().map(|e| e.id.clone()).collect(),
+            azimuth_deg: peak as f64,
+            alternatives_deg: alternatives.into_iter().map(|a| a as f64).collect(),
+            score,
+            srp,
+            band_hz: [low as f64 * hz, high as f64 * hz],
+            pairs,
+            windows,
+            warnings,
+            beam: None,
+        },
+        ambiguous,
+    ))
 }

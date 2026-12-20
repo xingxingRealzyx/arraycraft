@@ -24,7 +24,7 @@
     write('pcbReason', error)
     $('pcbFile').title = ''
     $('pcbMeta').title = ''
-    write('pcbFile', file || '尚未选择文件')
+    write('pcbFile', file ? locale.literal(file) : '尚未选择文件')
     write('pcbMeta', error ? '未通过导入检查' : identity())
     write('pcbChoose', error ? '重新选择' : '选择 JSON')
     write(
@@ -48,7 +48,7 @@
       const tr = body.insertRow()
       tr.insertCell().textContent = index + 1
       tr.insertCell().textContent = row.reference
-      tr.insertCell().textContent = row.side === 'top' ? '顶面' : '底面'
+      locale.text(tr.insertCell(), row.side === 'top' ? '顶面' : '底面')
       for (const vector of [row.position_mm, row.axis]) {
         const cell = tr.insertCell()
         cell.title = vector.join(', ')
@@ -59,8 +59,9 @@
         const b = document.createElement('button')
         const next = index + move
         b.disabled = next < 0 || next >= rows.length
-        b.title = (move < 0 ? '上移 ' : '下移 ') + row.reference
-        b.setAttribute('aria-label', b.title)
+        const label = (move < 0 ? '上移 ' : '下移 ') + row.reference
+        locale.attr(b, 'title', label)
+        locale.attr(b, 'aria-label', label)
         b.textContent = move < 0 ? '↑' : '↓'
         b.onclick = () => {
           if (applying) return
@@ -87,7 +88,7 @@
     $('pcbReview').hidden = false
     $('pcbHint').hidden = true
     $('pcbInstructions').hidden = true
-    write('pcbFile', file.name)
+    write('pcbFile', locale.literal(file.name))
     $('pcbFile').title = 'PCB SHA-256 ' + board.board_sha256
     const omitted = board.dnp.join(', ')
     const dnp = omitted
@@ -112,7 +113,7 @@
       'pcbDigest',
       '库 SHA-256  ' + digest(m.library_sha256) + '      模型 SHA-256  ' + digest(m.model_sha256),
     )
-    $('pcbDigest').title = '库 SHA-256 ' + m.library_sha256 + '\n模型 SHA-256 ' + m.model_sha256
+    locale.attr($('pcbDigest'), 'title', '库 SHA-256 ' + m.library_sha256 + '\n模型 SHA-256 ' + m.model_sha256)
     renderRows()
     $('pcbTable').scrollTop = 0
   }
@@ -152,7 +153,7 @@
       file = await call('pcb-file')
       if (!current()) return
       if (!file) return reset()
-      write('pcbFile', file.name)
+      write('pcbFile', locale.literal(file.name))
       write('pcbMeta', '正在检查声孔和库身份…')
       const result = await solve(file, null)
       if (current()) review(file, result)

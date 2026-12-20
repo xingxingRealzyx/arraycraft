@@ -10,7 +10,7 @@ struct RecordingStamp: Equatable {
         let info = try FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)
         guard let file = info[.systemFileNumber] as? NSNumber, let device = info[.systemNumber] as? NSNumber,
               let size = info[.size] as? NSNumber, let date = info[.modificationDate] as? Date else {
-            throw HostError("无法确认 WAV 文件身份，请重新选择录音。")
+            throw HostError(tr("无法确认文件身份，请重新选择文件。", "Could not verify the file identity. Select the file again."))
         }
         self.file = file.uint64Value
         self.device = device.uint64Value
@@ -20,7 +20,13 @@ struct RecordingStamp: Equatable {
 
     func verify(_ url: URL) throws {
         guard (try? RecordingStamp(url)) == self else {
-            throw HostError("录音已更改或无法读取，请重新选择 WAV。")
+            throw HostError(tr("录音已更改或无法读取，请重新选择 WAV。", "The recording has changed or cannot be read. Select the WAV file again."))
+        }
+    }
+
+    func verifyAntenna(_ url: URL) throws {
+        guard (try? RecordingStamp(url)) == self else {
+            throw HostError(tr("天线文件已更改或无法读取，请重新导入。", "The antenna file has changed or cannot be read. Import it again."))
         }
     }
 }
@@ -28,6 +34,46 @@ struct RecordingStamp: Equatable {
 struct CalibrationRequest: Decodable {
     let id: Int
     let azimuth_deg, elevation_deg: Double
+}
+
+struct VerificationRequest: Decodable {
+    let id: Int
+    let batch, report: Int?
+}
+
+// Only the native picker can supply paths. The solver additionally rejects
+// duplicate decoded PCM, including a copied or re-encoded calibration WAV.
+struct VerificationBatch {
+    let id: Int
+    let urls: [URL]
+    private let stamps: [RecordingStamp]
+
+    init(id: Int, urls: [URL], calibration: RecordingStamp) throws {
+        guard (1...32).contains(urls.count) else {
+            throw HostError(tr("请选择 1 至 32 个复验 WAV 文件。", "Select 1–32 WAV files for verification."))
+        }
+        var seen = [calibration]
+        for url in urls {
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw HostError(tr("请选择普通 WAV 文件。", "Select a regular WAV file."))
+            }
+            let stamp = try RecordingStamp(url)
+            guard !seen.contains(where: { $0.device == stamp.device && $0.file == stamp.file }) else {
+                throw HostError(tr("\(url.lastPathComponent) 与校准或其他复验录音重复，请另选文件。", "\(url.lastPathComponent) duplicates a calibration or verification recording. Select another file."))
+            }
+            seen.append(stamp)
+        }
+        self.id = id
+        self.urls = urls
+        stamps = Array(seen.dropFirst())
+    }
+
+    func verify() throws {
+        for (url, stamp) in zip(urls, stamps) {
+            do { try stamp.verify(url) }
+            catch { throw HostError(tr("\(url.lastPathComponent) 已更改或无法读取，请重选复验 WAV。", "\(url.lastPathComponent) has changed or cannot be read. Select the verification WAV files again.")) }
+        }
+    }
 }
 
 struct SpatialRequest: Decodable {
@@ -44,13 +90,13 @@ struct HostError: LocalizedError {
 
 func readText(_ url: URL, limit: Int = 4 << 20) throws -> String {
     guard (try url.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else {
-        throw HostError("请打开普通文件。")
+        throw HostError(tr("请打开普通文件。", "Open a regular file."))
     }
     let file = try FileHandle(forReadingFrom: url)
     defer { try? file.close() }
     let data = try file.read(upToCount: limit + 1) ?? Data()
-    guard data.count <= limit else { throw HostError("文件超出大小限制。") }
-    guard let s = String(data: data, encoding: .utf8) else { throw HostError("需要 UTF-8 文件。") }
+    guard data.count <= limit else { throw HostError(tr("文件超出大小限制。", "The file exceeds the size limit.")) }
+    guard let s = String(data: data, encoding: .utf8) else { throw HostError(tr("需要 UTF-8 文件。", "A UTF-8 file is required.")) }
     return s
 }
 
@@ -63,9 +109,10 @@ struct Solver {
     var calibration: CalibrationRequest? = nil
     var spatial: SpatialRequest? = nil
     var recordingStamp: RecordingStamp? = nil
+    var verification: VerificationBatch? = nil
 
     func run(stop: DispatchSemaphore) throws -> String {
-        guard text.utf8.count <= 4 << 20 else { throw HostError("输入超出 4 MiB。") }
+        guard text.utf8.count <= 4 << 20 else { throw HostError(tr("输入超出 4 MiB。", "The input exceeds 4 MiB.")) }
         let files = FileManager.default
         let temp = files.temporaryDirectory.appendingPathComponent("arraycraft-\(UUID())")
         try files.createDirectory(at: temp, withIntermediateDirectories: false,
@@ -79,44 +126,48 @@ struct Solver {
         switch action {
         case "example":
             process.arguments = [action]
-        case "analyze", "header", "geometry", "profile", "pcb":
+        case "analyze", "header", "geometry", "profile", "pcb", "antenna":
             process.arguments = [action, "-"]
+        case "verify":
+            guard let audio, let verification else { throw HostError(tr("请重选校准和复验 WAV。", "Select the calibration and verification WAV files again.")) }
+            try verification.verify()
+            process.arguments = [action, "-", audio.path] + verification.urls.map(\.path)
         case "locate", "inspect-audio", "beamform", "calibrate", "spectrum", "mvdr-beam":
             guard let audio, try audio.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
-                else { throw HostError("请重新选择 WAV 录音。") }
+                else { throw HostError(tr("请重新选择 WAV 录音。", "Select the WAV recording again.")) }
             if action == "spectrum" || action == "mvdr-beam" {
                 guard let request = spatial, (0.0001...1).contains(request.loading) else {
-                    throw HostError("对角加载须为 0.01% 至 100%。")
+                    throw HostError(tr("对角加载须为 0.01% 至 100%。", "Diagonal loading must be between 0.01% and 100%."))
                 }
                 if action == "spectrum" {
                     guard let method = request.method, ["music", "mvdr"].contains(method),
                           let sources = request.sources, (1...8).contains(sources) else {
-                        throw HostError("请检查算法和声源数。")
+                        throw HostError(tr("请检查算法和声源数。", "Check the algorithm and number of sources."))
                     }
                     process.arguments = [action, "-", audio.path, method, String(sources),
                                          String(method == "music" ? 0.01 : request.loading)]
                 } else {
                     guard let output, !files.fileExists(atPath: output.path) else {
-                        throw HostError("请为合成音频选择新的文件名。")
+                        throw HostError(tr("请为合成音频选择新的文件名。", "Choose a new filename for the beamformed audio."))
                     }
                     process.arguments = [action, "-", audio.path, wave.path, String(request.loading)]
                 }
             } else if action == "calibrate" {
                 guard let c = calibration, (-360...360).contains(c.azimuth_deg),
                       (-90...90).contains(c.elevation_deg) else {
-                    throw HostError("请填写有效的已知声源方位角和俯仰角。")
+                    throw HostError(tr("请填写有效的已知声源方位角和俯仰角。", "Enter a valid source azimuth and elevation."))
                 }
                 process.arguments = [action, "-", audio.path, String(c.azimuth_deg), String(c.elevation_deg)]
             } else if action == "beamform" {
                 guard let output, !files.fileExists(atPath: output.path) else {
-                    throw HostError("请为合成音频选择新的文件名。")
+                    throw HostError(tr("请为合成音频选择新的文件名。", "Choose a new filename for the beamformed audio."))
                 }
                 process.arguments = [action, "-", audio.path, wave.path]
             } else {
                 process.arguments = [action, "-", audio.path]
             }
         default:
-            throw HostError("未知计算操作。")
+            throw HostError(tr("未知计算操作。", "Unknown solver action."))
         }
 
         // Separate file descriptors prevent pipe-capacity deadlocks on large reports.
@@ -145,22 +196,24 @@ struct Solver {
                     finished.wait()
                 }
                 if cancel { throw CancellationError() }
-                throw HostError("计算超时，请减小阵列规模或使用较短的录音。")
+                throw HostError(tr("计算超时，请减小阵列规模或使用较短的录音。", "The calculation timed out. Try fewer elements or a shorter recording."))
             }
         }
         guard process.terminationStatus == 0 else {
             struct Failure: Decodable { let error: String }
             let log = try readText(err, limit: 512 << 10)
             var reason = (try? JSONDecoder().decode(Failure.self, from: Data(log.utf8)))?.error
-                ?? "求解器异常退出，请检查输入。"
-            for url in [audio, output, wave].compactMap({ $0 }) {
+                ?? tr("求解器异常退出，请检查输入。", "The solver stopped unexpectedly. Check your input.")
+            for url in [audio, output, wave].compactMap({ $0 }) + (verification?.urls ?? []) {
                 reason = reason.replacingOccurrences(of: url.path, with: url.lastPathComponent)
             }
             throw HostError(reason)
         }
-        let report = try readText(out, limit: 8 << 20)
-        guard !report.isEmpty else { throw HostError("求解器未返回结果。") }
+        // Each of up to 32,768 vector samples has several derived complex fields.
+        let report = try readText(out, limit: (action == "antenna" ? 32 : 8) << 20)
+        guard !report.isEmpty else { throw HostError(tr("求解器未返回结果。", "The solver returned no results.")) }
         if let recordingStamp, let audio { try recordingStamp.verify(audio) }
+        try verification?.verify()
         if (action == "beamform" || action == "mvdr-beam"), let output {
             // The CLI writes only to a private directory. Never replace an existing WAV.
             try files.copyItem(at: wave, to: output)

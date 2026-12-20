@@ -1,0 +1,21 @@
+{
+  "format": "arraycraft.antenna/1",
+  "frequency_hz": 2997924580,
+  "co_polarization": "theta",
+  "models": {
+    "synthetic": {
+      "kind": "radiation",
+      "phase_center_mm": [0, 0, 0],
+      "fields": [
+        {"hz": 2997924580, "azimuth_deg": 0,   "elevation_deg": 0, "e_theta_v_m": [1, 0], "e_phi_v_m": [0, 0.5]},
+        {"hz": 2997924580, "azimuth_deg": 90,  "elevation_deg": 0, "e_theta_v_m": [1, 0], "e_phi_v_m": [0, 0.5]},
+        {"hz": 2997924580, "azimuth_deg": 180, "elevation_deg": 0, "e_theta_v_m": [1, 0], "e_phi_v_m": [0, 0.5]},
+        {"hz": 2997924580, "azimuth_deg": 270, "elevation_deg": 0, "e_theta_v_m": [1, 0], "e_phi_v_m": [0, 0.5]}
+      ]
+    }
+  },
+  "elements": [
+    {"id": "P1", "position_mm": [0, 0, 0], "weight": [1, 0], "model": "synthetic"},
+    {"id": "P2", "position_mm": [25, 0, 0], "weight": [0, -1], "model": "synthetic"}
+  ]
+}

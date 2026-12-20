@@ -8,7 +8,9 @@
       content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'"
     />
     <title>ArrayCraft</title>
+    <script src="appearance.js"></script>
     <link rel="stylesheet" href="workbench.css" />
+    <link rel="stylesheet" href="appearance.css" />
   </head>
   <body data-state="starting">
     <header>
@@ -21,6 +23,8 @@
       <button data-command="save" data-icon="save">保存</button>
       <i></i>
       <button id="record" data-icon="audio">录音验证</button>
+      <button id="antenna" data-icon="antenna">天线阵列</button>
+      <button type="button" id="appearanceOpen" aria-haspopup="dialog"></button>
       <div class="actions">
         <button id="export" class="primary" data-icon="export" aria-expanded="false">
           导出<span class="chevron"></span>
@@ -366,9 +370,64 @@
       </section>
       <div class="dialogActions">
         <button class="close">返回录音验证</button>
+        <button id="calVerify" hidden>校准复验…</button>
         <div class="space"></div>
         <small>应用后可撤销</small>
         <button id="calApply" class="primary" disabled>应用校准</button>
+      </div>
+    </dialog>
+    <dialog id="verifyDialog" aria-labelledby="verifyTitle">
+      <h2>
+        <span id="verifyTitle">校准复验</span>
+        <button class="close" data-icon="close" aria-label="关闭"></button>
+      </h2>
+      <section>
+        <div class="panel">
+          <strong id="verifyFile"></strong>
+          <span id="verifyMeta"></span>
+        </div>
+        <div class="verifyControls">
+          <label>录音来源
+            <select id="verifySource">
+              <option value="unspecified">未声明</option>
+              <option value="synthetic">合成</option>
+              <option value="recorded">实录（自述）</option>
+            </select>
+          </label>
+          <label>绝对误差限值<span>
+            <input type="number" id="verifyLimit" min="0" max="180" step="any" placeholder="可选" />°
+          </span></label>
+          <div class="space"></div>
+          <button id="verifyChoose">选择复验 WAV</button>
+        </div>
+        <div class="verifyOrder">WAV 顺序<ol id="verifyChannels"></ol></div>
+        <label class="verifyConfirm">
+          <input type="checkbox" id="verifyConfirmed" />
+          我已核对全部录音的声道顺序，复验声源均在水平面。
+        </label>
+        <div id="verifyTable">
+          <table aria-label="复验录音与校准前后方位">
+            <thead><tr>
+              <th>复验录音</th><th>已知方位</th><th>校准前 / 误差</th><th>校准后 / 误差</th><th>判定</th>
+            </tr></thead>
+            <tbody id="verifyRows"></tbody>
+          </table>
+          <p id="verifyEmpty">请选择未参与校准的 1 至 32 个 WAV 文件。</p>
+        </div>
+        <div id="verifySummary" hidden>
+          <strong id="verifyVerdict"></strong>
+          <span>平均绝对误差 <b id="verifyMean"></b></span>
+          <span>最大绝对误差 <b id="verifyWorst"></b></span>
+        </div>
+        <p id="verifyStatus" role="status"></p>
+        <p id="verifyWarnings" hidden></p>
+        <p id="verifyError" role="alert" hidden></p>
+      </section>
+      <div class="dialogActions">
+        <button class="close">返回通道校准</button>
+        <div class="space"></div>
+        <button id="verifySave" disabled>导出 JSON</button>
+        <button id="verifyRun" class="primary" disabled>开始复验</button>
       </div>
     </dialog>
     <dialog id="spatialDialog" aria-labelledby="spatialTitle">
@@ -417,6 +476,61 @@
         <button id="spatialBeam" class="primary">导出 MVDR 音频</button>
       </div>
     </dialog>
+    <dialog id="antennaDialog" aria-labelledby="antennaTitle">
+      <h2>
+        <span id="antennaTitle">天线阵列</span>
+        <button class="close" data-icon="close" aria-label="关闭"></button>
+      </h2>
+      <section>
+        <div class="panel">
+          <strong id="antennaFile">未选择天线文件</strong>
+          <span id="antennaMeta"></span>
+          <button id="antennaChoose">导入 JSON</button>
+        </div>
+        <div id="antennaHint">
+          <p>支持 arraycraft.antenna/1 阵列请求，或 EMCraft 单频 radiation 数据。</p>
+          <p>单端口按原点、1 W 入射和 θ 主极化计算。当前工程和录音将保留。</p>
+          <p>仅比较输入采样。更改主极化时重新求解。</p>
+        </div>
+        <p id="antennaError" hidden role="alert"></p>
+        <div id="antennaReview" hidden>
+          <div class="antennaPeak">
+            采样峰值 <strong id="antennaGain"></strong>
+            <span id="antennaDirection"></span><span id="antennaCoupling"></span>
+          </div>
+          <div class="antennaOptions">
+            <label>主极化
+              <select id="antennaPol">
+                <option value="theta">θ</option><option value="phi">φ</option>
+                <option value="ludwig3_x">Ludwig 3 · X</option>
+                <option value="ludwig3_y">Ludwig 3 · Y</option>
+              </select>
+            </label>
+            <label>俯仰<select id="antennaElevation"></select></label>
+            <label><b id="antennaAxis">方位</b><select id="antennaAzimuth"></select></label>
+            <button id="antennaPeak">查看峰值</button>
+          </div>
+          <div class="antennaLegend">
+            <strong>实现增益 (dBi)</strong>
+            <span>总增益</span><span>主极化</span><span>交叉极化</span>
+          </div>
+          <canvas id="antennaPlot" aria-label="按当前俯仰截取的实现增益采样"></canvas>
+          <div class="antennaValues">
+            <span>总增益 <b id="antennaTotal"></b></span>
+            <span>主极化 <b id="antennaCo"></b></span>
+            <span>交叉极化 <b id="antennaCross"></b></span>
+            <span>XPD <b id="antennaXpd"></b></span>
+          </div>
+          <p id="antennaWarnings"></p>
+        </div>
+        <p id="antennaStatus" role="status" hidden></p>
+      </section>
+      <div class="dialogActions">
+        <button class="close">关闭</button>
+        <div class="space"></div>
+        <button id="antennaSave" class="primary" disabled>导出 JSON</button>
+      </div>
+    </dialog>
     <dialog id="notice">
       <h2>
         <span id="noticeTitle">分析提示</span
@@ -428,9 +542,13 @@
         ><button id="noticeOK" class="primary">确定</button>
       </div>
     </dialog>
+    <script src="english.js"></script>
+    <script src="i18n.js"></script>
     <script src="plots.js"></script>
     <script src="workbench.js"></script>
     <script src="pcb.js"></script>
     <script src="spatial.js"></script>
+    <script src="verification.js"></script>
+    <script src="antenna.js"></script>
   </body>
 </html>

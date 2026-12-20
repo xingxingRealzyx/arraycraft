@@ -60,6 +60,32 @@ arraycraft beamform Mapped.arraycraft Capture.wav Beam.wav
 arraycraft header Mapped.arraycraft > arraycraft_beam.h
 ```
 
-工程内的 `pcb` 保存贴装快照、确认过的通道顺序和声学模型摘要。`analyze` 的 `pcb_matches` 只比较当前工程与导入时的坐标、轴向和通道顺序。手动改动会标出差异。增益、延时或权重调节不改变装配来源。重新绑定或解除型号时清除此记录。后续板图改版须重新导出并核对 `board_sha256`。导入不连接原板图，交换文件中的摘要也不能独立证明来源可信。
+工程内的 `pcb` 保存贴装快照、确认过的通道顺序和声学模型摘要。修改声孔、轴向或声道排列后，仍能编辑工程和运行 `analyze`，报告会标出 `pcb_matches=false`。此时录音处理、校准、复验和固件导出会中止。可以撤销修改，或重新核对 PCB 映射。增益、延时和权重调节不改变装配来源。重新绑定或解除型号时会清除 PCB 记录。
+
+## 复核当前板图与采集配置
+
+内嵌快照不会跟踪板图和采集程序的后续变化。使用已校准工程时，先从 PCBCraft 重新导出当前贴装，并从器件库取得对应麦克风快照。按实际采集固件及采集时的板图记录准备 `Capture.json`。以下六声道示例中的摘要、采样率和 WAV 位号顺序均需替换。停用的通道也占用一个位置。
+
+```json
+{
+  "format": "arraycraft.capture/1",
+  "board_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "sample_rate_hz": 48000,
+  "channels": ["MIC2", "MIC1", "MIC6", "MIC3", "MIC5", "MIC4"]
+}
+```
+
+```sh
+pcb board array-placements --open Array.PcbDoc --part-id "$PART_ID" --result Current.json
+arraycraft pcb-check Mapped.arraycraft Current.json Microphone.json Capture.json
+arraycraft locate Mapped.arraycraft Capture.wav --check-pcb Current.json Microphone.json Capture.json
+arraycraft header Mapped.arraycraft --check-pcb Current.json Microphone.json Capture.json
+```
+
+`pcb-check` 仅读取文件，返回 `arraycraft.pcb-check/1`，列出导入时与现在的修订号、板图与模型摘要、料号、库版本、采样率和顺序。只保存工程可能推进修订号，若板图摘要和全部贴装字段一致，允许通过。重新布线即使没移动麦克风，也会改变板图摘要，需要重新确认。贴装清单和未装位号的文件排列可变，采集顺序必须逐项一致。完整麦克风快照也须相同，包括声孔偏移、轴向和频响。
+
+`header`、`inspect-audio`、`calibrate`、`verify`、`locate`、`spectrum`、`beamform` 和 `mvdr-beam` 均可在最后追加上面的 `--check-pcb` 和三个文件。命令对实际参与计算的同一份工程进行检查，缺少 PCB 记录或发现不符时，读取 WAV 和创建波束文件前即以非零状态退出，错误写入标准错误。原有输出格式与通道校正值保持不变。可将一个 JSON 路径替换为 `-` 从标准输入读取。
+
+Rust 调用方可使用 `Design::check_recording` 核对内嵌映射，或用 `pcb::check_capture` 同时核对三个外部来源。只接收 `Project` 的底层函数没有 PCB 信息。采集配置必须来自独立记录，直接抄写待检工程的声道表无法揭示接线错误。普通 WAV 的通道数和采样率也不能证明位号或板图来源，仍应做[多方位接线复验](verification.md)。
 
 工程最多 256 个阵元，录音处理支持 2 至 32 个同步声道。当前测试覆盖合成信号。声孔变换不会检查 PCB 是否已开通声孔、声学密封、外壳遮挡或实物通道一致性。

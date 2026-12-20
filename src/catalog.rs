@@ -3,7 +3,7 @@
 use crate::{Project, Report, analyze, validate};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub format: String,
@@ -21,7 +21,7 @@ pub struct Profile {
     pub response: Vec<Calibration>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Calibration {
     pub hz: f64,
@@ -112,17 +112,32 @@ pub struct Evaluation<'a> {
 }
 
 impl Design {
-    pub fn check(&self) -> Result<(), String> {
+    fn validate_mapping(&self) -> Result<Option<bool>, String> {
         if let Some(m) = &self.microphone {
             m.check()?;
             if self.project.elements.iter().any(|e| e.pattern != m.pattern) {
                 return Err("工程阵元与绑定型号的指向性不同，请先解除型号绑定".into());
             }
         }
-        if let Some(source) = &self.pcb {
-            source.matches(self)?;
+        validate(&self.project)?;
+        self.pcb
+            .as_ref()
+            .map(|source| source.matches(self))
+            .transpose()
+    }
+
+    /// Keep an edited array available for analysis, undo and PCB re-import.
+    pub fn check(&self) -> Result<(), String> {
+        self.validate_mapping().map(|_| ())
+    }
+
+    /// Audio and firmware use channels by index. Never let an edited PCB
+    /// mapping bind its saved corrections to a different set of ports.
+    pub fn check_recording(&self) -> Result<(), String> {
+        if self.validate_mapping()? == Some(false) {
+            return Err("工程声孔或声道与 PCB 快照不一致，请重新确认 PCB 映射".into());
         }
-        validate(&self.project)
+        Ok(())
     }
     pub fn bind(&mut self, m: Profile) -> Result<(), String> {
         m.check()?;
@@ -135,7 +150,7 @@ impl Design {
         Ok(())
     }
     pub fn evaluate(&self) -> Result<Evaluation<'_>, String> {
-        self.check()?;
+        let pcb_matches = self.validate_mapping()?;
         let mut report = analyze(&self.project)?;
         let common_response = self
             .microphone
@@ -157,7 +172,6 @@ impl Design {
         {
             report.warnings.push("使用估算模型，未依据实测校准".into());
         }
-        let pcb_matches = self.pcb.as_ref().map(|p| p.matches(self)).transpose()?;
         Ok(Evaluation {
             pcb_matches,
             pcb: self.pcb.as_ref(),

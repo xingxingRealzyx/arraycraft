@@ -24,4 +24,16 @@
 
 第 04 页的[通道校准补充稿](../ui-ux/ArrayCraft-Calibration.figcraft)覆盖已知方向输入、逐通道校正、错误、预览失效与紧凑确认。[预览图](../ui-ux/ArrayCraft-Calibration.png) · [合成演示与命令行](../calibration.md)。
 
+第 04 页的[校准复验补充稿](../ui-ux/ArrayCraft-Verification.figcraft)覆盖预览入口、独立录音批选、声道核对、逐项方向与误差、限值判定、歧义、过期、导出和紧凑窗口。[九种状态预览](../ui-ux/ArrayCraft-Verification.png)。复验使用预览中的修正值，选择「返回通道校准」后再确认是否应用。
+
 第 04 页的[多源方位谱补充稿](../ui-ux/ArrayCraft-Spatial.figcraft)覆盖录音入口、MVDR 和 MUSIC 的输入与计算、选峰、导出、异常和紧凑窗口。[预览图](../ui-ux/ArrayCraft-Spatial.png) · [双源演示与命令行](../spatial.md)。
+
+第 08 页的[天线阵列设计稿](../ui-ux/ArrayCraft-Antenna.figcraft)覆盖独立入口、阵列与单频辐射导入、方位采样、极点标签、主极化切换、错误与导出。[六种状态预览](../ui-ux/ArrayCraft-Antenna.png)。导入时保留当前麦克风工程与录音。
+
+## 09 外观与语言
+
+[工作台与外观选择器](../ui-ux/ArrayCraft-Appearance.figcraft) · [标准、紧凑和弹窗预览](../ui-ux/ArrayCraft-Appearance.png) · [macOS 菜单与文件窗口](../ui-ux/Native-Appearance.figcraft) · [原生预览](../ui-ux/Native-Appearance.png)。
+
+工具栏的调节图标与应用菜单共用同一入口。在工程、录音或天线分析界面按 `⌘,`，选择外观卡片或语言后立即生效。按 Esc 返回之前的界面。首次打开默认跟随系统并使用简体中文。深浅主题共用 PCBCraft 的背景、面板、选中、主按钮及提示色。中央几何视图保留深色网格，幅度、极化和声源方向的含义保持不变。
+
+界面设置存入本机应用偏好，浏览器测试单独使用本地存储。切换时保留工程、未保存的字段、录音、标定和分析结果。内置示例的显示名可切换，导入或手动设置的工程名、位号和文件名保留原文。macOS 管理的文件浏览器等控件使用系统语言。

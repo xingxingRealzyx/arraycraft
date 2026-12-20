@@ -3,6 +3,7 @@
 mod analysis;
 mod geometry;
 
+pub mod antenna;
 pub mod catalog;
 pub mod mic;
 pub mod pcb;

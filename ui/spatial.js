@@ -27,6 +27,7 @@
   const plot = () => {
     if (spectrum && current(epoch)) plots.spectrum(spectrum, selected)
   }
+  window.addEventListener('appearancechange', plot)
   new ResizeObserver(plot).observe($('spatialPlot'))
   function show(id, message) {
     $(id).hidden = !message
@@ -48,7 +49,7 @@
     if (session.active < 2) return 'MVDR 导出至少需要两个启用声道。'
     if (session.active < 3) return '水平测向至少需要 3 个启用且不共线的通道，可以按已知远场目标导出。'
     if (!sources.validity.valid)
-      return $('sourceLabel').textContent + '须为 1 至 ' + sources.max + ' 的整数，且小于启用声道数。'
+      return locale.source($('sourceLabel')) + '须为 1 至 ' + sources.max + ' 的整数，且小于启用声道数。'
     return ''
   }
   function state() {
@@ -83,7 +84,9 @@
         state()
         plot()
       }
-      label.append(input, caption)
+      const text = document.createTextNode('')
+      locale.text(text, caption)
+      label.append(input, text)
       list.append(label)
     }
   }
@@ -113,7 +116,7 @@
     busy = ''
     method = 'mvdr'
     const r = recording.report
-    write('spatialFile', recording.name)
+    write('spatialFile', locale.literal(recording.name))
     write(
       'spatialMeta',
       active +

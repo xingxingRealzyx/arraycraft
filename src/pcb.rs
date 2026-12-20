@@ -8,14 +8,14 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Top,
     Bottom,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Placement {
     pub reference: String,
@@ -25,7 +25,7 @@ pub struct Placement {
     pub rotation_deg: u16,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Board {
     pub format: String,
@@ -54,6 +54,94 @@ pub struct Source {
     /// One-based WAV channel n uses the reference at index n - 1.
     pub channels: Vec<String>,
     pub model_sha256: String,
+}
+
+/// Independent acquisition configuration in WAV input order, including
+/// disabled channels. A WAV header alone does not identify its PCB or pins.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Capture {
+    pub format: String,
+    pub board_sha256: String,
+    pub sample_rate_hz: u32,
+    pub channels: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MappingCheck<'a> {
+    pub format: &'static str,
+    pub board_sha256: &'a str,
+    pub imported_revision: u64,
+    pub current_revision: u64,
+    pub part_id: &'a str,
+    pub library_revision: Option<u64>,
+    pub library_sha256: &'a str,
+    pub model_sha256: &'a str,
+    pub sample_rate_hz: u32,
+    pub channels: &'a [String],
+}
+
+/// Check without importing, reordering or discarding existing calibration.
+/// PCBCraft hashes board contents independently of the edit counter. Saving
+/// the same data can change that counter without changing the board.
+pub fn check_capture<'a>(
+    design: &'a Design,
+    current: &Board,
+    model: &Profile,
+    capture: &Capture,
+) -> Result<MappingCheck<'a>, String> {
+    design.check_recording()?;
+    let source = design.pcb.as_ref().ok_or("当前工程缺少 PCB 贴装快照")?;
+    let saved = &source.board;
+    if capture.format != "arraycraft.capture/1" {
+        return Err("录音配置格式应为 arraycraft.capture/1".into());
+    }
+    if current.board_sha256 != saved.board_sha256 {
+        return Err("当前 PCB 与导入时的板图摘要不同，请核对板图并重新导入".into());
+    }
+    if capture.board_sha256 != saved.board_sha256 {
+        return Err("采集配置的板图摘要与工程不一致".into());
+    }
+    if design.microphone.as_ref() != Some(model) {
+        return Err("当前麦克风模型与工程快照不一致，请核对库版本和完整声学参数".into());
+    }
+    // Compare all physical fields even when the supplied digests match.
+    // The exchange list order has no significance for WAV channel order.
+    let canonical = |mut b: Board| {
+        b.revision = 0;
+        b.placements.sort_by(|a, b| a.reference.cmp(&b.reference));
+        b.dnp.sort();
+        b
+    };
+    if current.revision > (1 << 53) - 1 || canonical(current.clone()) != canonical(saved.clone()) {
+        return Err("当前 PCB 贴装、板厚、库来源或修订号与工程不相符".into());
+    }
+    if capture.sample_rate_hz != design.project.sample_rate_hz {
+        return Err("采集采样率与工程不一致".into());
+    }
+    if capture.channels.len() != source.channels.len() {
+        return Err("采集声道数与 PCB 映射不一致，须包含停用声道".into());
+    }
+    for (i, (actual, expected)) in capture.channels.iter().zip(&source.channels).enumerate() {
+        if actual != expected {
+            return Err(format!(
+                "采集第 {} 声道为 {actual}，PCB 映射要求 {expected}",
+                i + 1
+            ));
+        }
+    }
+    Ok(MappingCheck {
+        format: "arraycraft.pcb-check/1",
+        board_sha256: &saved.board_sha256,
+        imported_revision: saved.revision,
+        current_revision: current.revision,
+        part_id: &saved.part_id,
+        library_revision: saved.library_revision,
+        library_sha256: &saved.library_sha256,
+        model_sha256: &source.model_sha256,
+        sample_rate_hz: capture.sample_rate_hz,
+        channels: &source.channels,
+    })
 }
 
 #[derive(Deserialize)]

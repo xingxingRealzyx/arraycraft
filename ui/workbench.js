@@ -2,7 +2,7 @@
 const $ = (id) => document.getElementById(id)
 const all = (selector) => Array.from(document.querySelectorAll(selector))
 const write = (id, value) => {
-  $(id).textContent = value
+  locale.text($(id), value)
 }
 const json = JSON.stringify
 const clone = (obj) => JSON.parse(json(obj))
@@ -16,6 +16,7 @@ const icons = {
   fit: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
   export: 'M12 2v13m-6-6 6 6 6-6M3 14v6h18v-6',
   audio: 'M2 10v4m5-8v12M12 2v20M17 6v12M22 10v4',
+  antenna: 'M12 10v11M6 20l6-9 6 9M6 3Q0 8 6 14M18 3q6 5 0 11M9 6q-3 2 0 5M15 6q3 2 0 5',
   edit: 'M3 21l1-5L17 3l4 4L8 20zM15 5l4 4',
 }
 function icon(name) {
@@ -116,7 +117,7 @@ let project,
   recording,
   revision = 0,
   dirty = false
-let analysis, editing
+let analysis, editing, usingExampleName = true
 const draftFields = new Set()
 const undoStack = []
 const saveButton = document.querySelector('[data-command=save]')
@@ -148,7 +149,7 @@ function status(state, msg = '') {
         ? '请检查参数'
         : '正在分析',
   )
-  $('status').title = msg || warnings.join('\n') || '查看分析信息'
+  locale.attr($('status'), 'title', msg || warnings.join('\n') || '查看分析信息')
   write(
     'detail',
     msg ||
@@ -174,7 +175,7 @@ $('status').onclick = () =>
           '当前为均匀介质模型，未计算反射、遮挡与互耦。',
           '分析指纹 SHA-256  ' + report.project_sha256,
         ].join('\n\n')
-      : $('detail').textContent,
+      : locale.source($('detail')),
   )
 const hz = (value) => (value >= 1000 ? +(value / 1000).toFixed(3) + ' kHz' : +value.toFixed(3) + ' Hz')
 const defaults = { axis: [1, 0, 0], pattern: 'omni', gain_db: 0, phase_deg: 0, delay_us: 0, weight: 1 }
@@ -234,11 +235,13 @@ async function analyze(make, mode = 'edit', dialog = null) {
     p.focus_mm ??= null
     p.elements = p.elements.map((e) => ({ ...defaults, ...e }))
     if (mode === 'load') {
+      usingExampleName = next.example
       saved = json(p)
       undoStack.length = 0
-    } else if (mode === 'undo') undoStack.pop()
+    } else if (mode === 'undo') usingExampleName = undoStack.pop().usingExampleName
     else if (mode === 'edit' && project) {
-      undoStack.push({ p: project, layout: shape })
+      undoStack.push({ p: project, layout: shape, usingExampleName })
+      if (p.name !== project.name || draftFields.has('name')) usingExampleName = false
       if (undoStack.length > 32) undoStack.shift()
     }
     if (
@@ -276,10 +279,22 @@ function sliderRange() {
   const max = project.sample_rate_hz / 2
   return [Math.min(100, max / 10), max]
 }
+// Only the bundled example has a localized display name. Imported and edited
+// names stay literal, even when identical to a label in the dictionary.
+function displayName() {
+  if (!usingExampleName) return project.name
+  return locale.tr(project?.name ?? $('name').defaultValue)
+}
+window.addEventListener('appearancechange', () => {
+  if (usingExampleName && !draftFields.has('name') && $('name').value !== displayName())
+    $('name').value = displayName()
+  plots.redraw()
+})
+$('name').value = displayName()
 function render() {
   draftFields.clear()
   editing = null
-  $('name').value = project.name
+  $('name').value = displayName()
   for (const id of settings) $(id).value = project[id]
   $('count').value = project.elements.length
   for (const [key, value] of Object.entries(shape)) if (key !== 'kind') $(key).value = value
@@ -308,14 +323,18 @@ function render() {
     const { board, channels } = project.pcb
     const source = $('pcbSource')
     source.classList.toggle('modified', !report.pcb_matches)
-    source.textContent =
+    locale.text(
+      source,
       'PCB #' + board.revision + ' · ' +
-      (report.pcb_matches ? channels.length + ' 声道 · 顺序按 WAV' : '位置或通道顺序已修改')
+        (report.pcb_matches ? channels.length + ' 声道 · 顺序按 WAV' : '位置或通道顺序已修改'),
+    )
     source.title = 'PCB SHA-256 ' + board.board_sha256 + '\nWAV 1…' + channels.length + ' · ' + channels.join(', ')
   }
   write(
     'modelName',
-    m?.mpn || (project.elements.every((e) => e.pattern === 'omni') ? '理想全向麦克风' : '自定义指向性'),
+    m?.mpn
+      ? locale.literal(m.mpn)
+      : project.elements.every((e) => e.pattern === 'omni') ? '理想全向麦克风' : '自定义指向性',
   )
   write(
     'reference',
@@ -356,7 +375,7 @@ function rows() {
       tr.insertCell().textContent = v
     const btn = document.createElement('button')
     btn.innerHTML = icon('edit')
-    btn.title = '编辑 ' + e.id
+    locale.attr(btn, 'title', '编辑 ' + e.id)
     tr.insertCell().append(btn)
     const row = document.createElement('button')
     row.innerHTML = '<span></span><span class="bar"><span></span></span><span></span>'
@@ -496,7 +515,7 @@ for (const id of ['xyz', 'axis'])
     el.type = 'number'
     el.step = 'any'
     el.required = true
-    el.setAttribute('aria-label', (id === 'xyz' ? '声孔坐标 ' : '指向轴 ') + key)
+    locale.attr(el, 'aria-label', (id === 'xyz' ? '声孔坐标 ' : '指向轴 ') + key)
     $(id).append(el)
   }
 function edit(i) {
@@ -624,7 +643,7 @@ async function loadFile(action, provided) {
   try {
     const file = provided || (await call(action))
     if (!file) return
-    await update(() => ({ raw: file.text }), 'load')
+    await update(() => ({ raw: file.text, example: action === 'example' }), 'load')
   } catch (e) {
     notice(e.message, '无法打开工程')
   }
@@ -652,20 +671,24 @@ for (const b of all('[data-command]')) b.onclick = () => window.arraycraftComman
 
 $('model').onclick = () => {
   const m = project.microphone
-  write('modelInfo', '当前使用 ' + $('modelName').textContent)
+  const name = m?.mpn || locale.source($('modelName'))
+  write('modelInfo', {
+    zh: '当前使用 ' + name,
+    en: 'Current model · ' + (m?.mpn || locale.english(name)),
+  })
   if (m) {
     const band = m.response?.length
       ? hz(m.response[0].hz) + ' 至 ' + hz(m.response.at(-1).hz)
       : '无标定数据'
     write(
       'modelOrigin',
-      [
-        m.source,
+      locale.lines([
+        locale.literal(m.source),
         '版本 ' + m.library_revision + ' · ' + m.part_id,
         '封装声孔偏移 (' + m.port_mm.join(', ') + ') mm',
         '标定范围 ' + band,
         '模型 SHA-256 ' + m.model_sha256,
-      ].join('\n'),
+      ]),
     )
   } else write('modelOrigin', '导入前请核对来源、封装朝向与测量条件。')
   $('modelDialog').showModal()
@@ -705,7 +728,7 @@ function audioState(busy = false) {
       hz(project.sample_rate_hz) +
       ' 的同步录音，声道顺序与工程一致。',
   )
-  write('audioFile', recording?.name || '尚未选择录音')
+  write('audioFile', recording ? locale.literal(recording.name) : '尚未选择录音')
   write(
     'audioMeta',
     r
@@ -797,6 +820,8 @@ $('beam').onclick = async () => {
     run.disabled = busy || !validAngles() || !recording
     run.classList.toggle('primary', !preview)
     apply.disabled = busy || !confirm.checked || !sameInputs(preview)
+    $('calVerify').hidden = !sameInputs(preview)
+    $('calVerify').disabled = busy
     confirm.disabled = az.disabled = el.disabled = busy
     for (const b of dialog.querySelectorAll('.close')) b.disabled = applying
     write('calPreview', busy && !applying ? '正在估计…' : '预览校准')
@@ -849,7 +874,7 @@ $('beam').onclick = async () => {
       const ref = row.id === reference
       tr.className = ref ? 'reference' : row.enabled ? '' : 'inactive'
       tr.insertCell().textContent = row.id
-      tr.insertCell().textContent = ref ? '参考' : row.enabled ? '启用' : '停用'
+      locale.text(tr.insertCell(), ref ? '参考' : row.enabled ? '启用' : '停用')
       for (const value of [row.gain_db, row.delay_us, row.correlation]) {
         const cell = tr.insertCell()
         cell.textContent = value == null ? '—' : value.toFixed(3)
@@ -865,7 +890,7 @@ $('beam').onclick = async () => {
   $('calibrate').onclick = () => {
     if (!recording || !ready()) return
     const { frames, sample_rate_hz, channels } = recording.report
-    write('calFile', recording.name)
+    write('calFile', locale.literal(recording.name))
     write(
       'calMeta',
       channels.length + ' 通道  ·  ' + hz(sample_rate_hz) + '  ·  ' + frames.toLocaleString() + ' 帧',
@@ -910,7 +935,7 @@ $('beam').onclick = async () => {
       if (!sameInputs(job)) return
       const result = JSON.parse(reply.text)
       show(result)
-      preview = { ...job, design: result.design }
+      preview = { ...job, design: result.design, result }
     } catch (error) {
       if (sameInputs(job)) {
         busy = false
@@ -922,6 +947,10 @@ $('beam').onclick = async () => {
         state()
       }
     }
+  }
+  $('calVerify').onclick = () => {
+    const job = preview
+    if (!busy && sameInputs(job)) openVerification(job, () => sameInputs(job))
   }
   apply.onclick = async () => {
     if (!confirm.checked || busy || !sameInputs(preview)) return

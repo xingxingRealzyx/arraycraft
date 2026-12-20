@@ -33,11 +33,11 @@ const profile = {
 }
 
 // Plane wave from 37 degrees, or directly overhead for the vertical line.
-function recording(design = fixture) {
+function recording(design = fixture, destination = wav, degrees = 37) {
   const frames = 8192,
     channels = fixture.elements.length,
     rate = 48000,
-    angle = (37 * Math.PI) / 180
+    angle = (degrees * Math.PI) / 180
   const b = Buffer.alloc(44 + 2 * frames * channels)
   b.write('RIFF')
   b.writeUInt32LE(b.length - 8, 4)
@@ -59,7 +59,7 @@ function recording(design = fixture) {
       b.writeInt16LE(Math.round(32768 * sample), 44 + 2 * (channels * n + i))
     }
   })
-  fs.writeFileSync(wav, b)
+  fs.writeFileSync(destination, b)
 }
 
 const files = new Map(),
@@ -67,6 +67,11 @@ const files = new Map(),
 let project, report, location, beam, recordingId, cancelAudio = false
 let calibration, inspectedStamp, holdCalibration
 let spatialReport, adaptiveReport, holdSpectrum, cancelSpatial = false
+let trials, stamps, verification, verificationBatch, verificationId, holdVerification, cancelVerification
+const first = path.join(dir, 'Verify-121.wav')
+const second = path.join(dir, 'Verify-359.wav')
+const portPair = fs.readFileSync(path.join(root, 'examples/antenna-two-port.json'), 'utf8')
+let antennaFile, antennaInput, antennaResult, antennaReport, holdAntenna
 const board = {
   format: 'pcbcraft.array-placements/1',
   board_sha256: '3'.repeat(64),
@@ -91,6 +96,15 @@ const pcbRequests = []
 function bridge({ id, action, text, kind }) {
   const success = (value, name = '') => ({ id, ok: true, text: value, name, canceled: false })
   if (action === 'dirty' || action === 'ready') return
+  if (action === 'antenna-file') {
+    antennaInput = id
+    return antennaFile ? success(antennaFile, 'Array.json') : { id, ok: false, canceled: true }
+  }
+  if (action === 'antenna-save') {
+    assert.equal(kind, String(antennaResult))
+    files.set('antenna', antennaReport)
+    return success('', 'Antenna.json')
+  }
   if (action === 'save') {
     const ext = { project: 'arraycraft', report: 'json', positions: 'csv', pattern: 'csv', header: 'h' }[
       kind
@@ -104,17 +118,36 @@ function bridge({ id, action, text, kind }) {
   if (action === 'pcb-file') return pcbFile ? success(pcbFile, 'ring-06.json') : { id, ok: false, canceled: true }
   if (action === 'pcb') pcbRequests.push(text)
   const spatial = action === 'spectrum' || action === 'mvdr-beam'
-  if (spatial || action === 'calibrate' || action === 'check-recording') {
+  const verifying = ['verification-files', 'verify', 'verification-save'].includes(action)
+  if (verifying || spatial || action === 'calibrate' || action === 'check-recording') {
     assert.equal(JSON.parse(kind).id, recordingId)
     if (fs.statSync(wav).mtimeMs !== inspectedStamp)
       return { id, ok: false, text: '录音已更改，请重新选择 WAV。' }
     if (action === 'check-recording') return success('')
   }
+  if (verifying) {
+    if (action === 'verification-files') {
+      if (!trials) return { id, ok: false, canceled: true }
+      verificationBatch = id
+      stamps = trials.map((p) => fs.statSync(p).mtimeMs)
+      return success(JSON.stringify(trials.map((p) => path.basename(p))))
+    }
+    assert.equal(JSON.parse(kind).batch, verificationBatch)
+    if (trials.some((p, i) => fs.statSync(p).mtimeMs !== stamps[i]))
+      return { id, ok: false, text: '复验录音已更改，请重选 WAV。' }
+    if (action === 'verification-save') {
+      assert.equal(JSON.parse(kind).report, verificationId)
+      if (cancelVerification) return { id, ok: false, canceled: true }
+      files.set('verification', verification)
+      return success('', 'Verification.json')
+    }
+  }
   assert(
-    spatial || ['example', 'analyze', 'geometry', 'header', 'profile', 'pcb', 'inspect-audio', 'beamform', 'calibrate'].includes(action),
+    verifying || spatial || ['example', 'analyze', 'geometry', 'header', 'profile', 'pcb', 'inspect-audio', 'beamform', 'calibrate', 'antenna'].includes(action),
     action,
   )
   const args = action === 'example' ? [action] : [action, '-']
+  if (action === 'verify') args.push(wav, ...trials)
   if (action === 'inspect-audio') {
     recordingId = null
     if (cancelAudio) return { id, ok: false, canceled: true }
@@ -137,7 +170,7 @@ function bridge({ id, action, text, kind }) {
   const r = spawnSync(cli, args, {
     input: text || '',
     encoding: 'utf8',
-    maxBuffer: 8 << 20,
+    maxBuffer: 32 << 20,
     timeout: 10000,
   })
   if (r.error) throw r.error
@@ -156,6 +189,17 @@ function bridge({ id, action, text, kind }) {
     if (holdCalibration) return new Promise((done) => { holdCalibration = () => done(success(r.stdout)) })
   }
   if (action === 'beamform') beam = JSON.parse(r.stdout)
+  if (action === 'antenna') {
+    assert.equal(kind, String(antennaInput))
+    antennaResult = id
+    antennaReport = JSON.parse(r.stdout)
+    if (holdAntenna) return new Promise((done) => { holdAntenna = () => done(success(r.stdout)) })
+  }
+  if (action === 'verify') {
+    verification = JSON.parse(r.stdout)
+    verificationId = id
+    if (holdVerification) return new Promise((done) => { holdVerification = () => done(success(r.stdout)) })
+  }
   if (action === 'spectrum') {
     spatialReport = JSON.parse(r.stdout)
     if (holdSpectrum) return new Promise((done) => { holdSpectrum = () => done(success(r.stdout)) })
@@ -173,7 +217,10 @@ function bridge({ id, action, text, kind }) {
 async function run() {
   recording()
   const browser = await chromium.launch({ headless: true, executablePath: process.env.ARRAYCRAFT_CHROMIUM })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    colorScheme: process.env.ARRAYCRAFT_TEST_THEME || 'light',
+  })
   page.setDefaultTimeout(5000)
   page.on('pageerror', (error) => failures.push(error.message))
   page.on('console', (message) => {
@@ -195,7 +242,11 @@ async function run() {
     window.webkit = { messageHandlers: { arraycraft: { postMessage } } }
   })
   const click = (sel) => page.locator(sel).click()
-  const snap = (name) => page.screenshot({ path: path.join(dir, name + '.png') })
+  const snap = async (name) => {
+    await page.screenshot({ path: path.join(dir, name + '.png') })
+    if (process.env.ARRAYCRAFT_TEST_TRANSLATIONS === '1' && name !== 'failure')
+      await require('./locale.cjs').checkLocale(page, name)
+  }
   const ready = (after = 0) =>
     page.waitForFunction((n) => document.body.dataset.state === 'ready' && window.testUpdates > n, after)
   async function change(fn) {
@@ -226,9 +277,9 @@ async function run() {
       const background = style.backgroundColor === 'rgba(0, 0, 0, 0)'
         ? getComputedStyle(button.closest('.panel')).backgroundColor
         : style.backgroundColor
-      return style.opacity === '1'
-        ? (luminance(background) + 0.05) / (luminance(style.color) + 0.05)
-        : 0
+      const fg = luminance(style.color) + 0.05
+      const bg = luminance(background) + 0.05
+      return style.opacity === '1' ? Math.max(bg, fg) / Math.min(bg, fg) : 0
     }, choose)
   const canvas = async (id) => {
     await visible('#' + id)
@@ -348,6 +399,97 @@ async function run() {
     await page.waitForFunction(() => document.getElementById('doa').textContent.includes('37'))
     assert.equal(location.azimuth_deg, 37)
     await snap('locate')
+    await click('#audioDialog .close')
+    const originalProject = project
+    const originalRecording = recordingId
+    const openAntenna = async (raw) => {
+      antennaFile = raw
+      await click('#antennaChoose')
+      await page.waitForSelector('#antennaReview:visible, #antennaError:visible')
+      assert(await page.isVisible('#antennaReview'), await page.textContent('#antennaError'))
+      await canvas('antennaPlot')
+    }
+    const closeAntenna = '#antennaDialog .dialogActions .close'
+    await click('#antenna')
+    assert(await page.isDisabled('#antennaSave'))
+    await snap('antenna-empty')
+    await openAntenna(portPair)
+    assert.equal(antennaReport.elements.length, 2)
+    assert.match(await page.textContent('#antennaCoupling'), /未应用/)
+    const co = await page.textContent('#antennaCo')
+    await page.selectOption('#antennaPol', 'phi')
+    await visible('#antennaReview')
+    assert.equal(await page.textContent('#antennaCross'), co)
+    await click('#antennaSave')
+    await page.waitForSelector('#antennaStatus:text("已导出")')
+    assert.equal(files.get('antenna').co_polarization, 'phi')
+    await page.selectOption('#antennaAzimuth', '180')
+    await page.locator('#antennaPlot').click({position:{x:51, y:48}})
+    assert.equal(await page.inputValue('#antennaAzimuth'), '0')
+    const coupled = JSON.parse(portPair)
+    coupled.coupling = {
+      source: 'synthetic',
+      frequency_hz: coupled.frequency_hz,
+      element_ids: ['P1', 'P2'],
+      transfer: [[[0.5, 0], [0, 0]], [[0, 0], [0.5, 0]]],
+    }
+    await openAntenna(JSON.stringify(coupled))
+    assert.match(await page.textContent('#antennaCoupling'), /已应用/)
+    await snap('antenna-coupled')
+    const single = coupled.models.synthetic
+    await openAntenna(JSON.stringify(single))
+    assert.equal(antennaReport.elements.length, 1)
+    assert.equal(antennaReport.incident_power_w, 1)
+    single.fields[0].hz++
+    antennaFile = JSON.stringify(single)
+    await click('#antennaChoose')
+    await visible('#antennaError')
+    assert.match(await page.textContent('#antennaError'), /单一频率/)
+    assert(await page.isDisabled('#antennaSave'))
+    antennaFile = portPair.replace('"frequency_hz":', '"frequency_hz": 1, "frequency_hz":')
+    await click('#antennaChoose')
+    await page.waitForSelector('#antennaError:text("duplicate")')
+    assert(await page.isDisabled('#antennaSave'))
+    antennaFile = portPair
+    holdAntenna = true
+    await click('#antennaChoose')
+    await page.waitForSelector('#antennaStatus:text("正在计算")')
+    await click(closeAntenna)
+    await click('#antenna')
+    holdAntenna()
+    holdAntenna = null
+    assert(await page.isDisabled('#antennaSave'))
+    const antennaDemo = process.env.ARRAYCRAFT_ANTENNA_DEMO
+    if (antennaDemo) {
+      await openAntenna(fs.readFileSync(path.join(antennaDemo, 'Array.json'), 'utf8'))
+      assert.deepEqual(antennaReport, JSON.parse(fs.readFileSync(path.join(antennaDemo, 'Result.json'), 'utf8')))
+      assert(!antennaReport.peak.azimuth_defined)
+      assert.match(await page.textContent('#antennaDirection'), /极点无方位/)
+      assert.doesNotMatch(await page.textContent('#antennaDirection'), /225°/)
+      await snap('antenna-array')
+      await click('#antennaPeak')
+      assert.equal(await page.textContent('#antennaAxis'), '基底标签')
+      await snap('antenna-pole')
+      await page.selectOption('#antennaElevation', '0')
+      await page.selectOption('#antennaAzimuth', '0')
+      assert.equal(await page.textContent('#antennaTotal'), '—')
+      await page.selectOption('#antennaElevation', '45')
+      await page.selectOption('#antennaPol', 'ludwig3_y')
+      await visible('#antennaReview')
+      assert.equal(antennaReport.co_polarization, 'ludwig3_y')
+      await page.setViewportSize({ width: 1024, height: 680 })
+      await click('#antennaSave')
+      await page.waitForSelector('#antennaStatus:text("已导出")')
+      assert.equal(files.get('antenna').fields.length, 2664)
+      assert(await page.locator('#antennaDialog').evaluate((d) =>
+        [d, d.querySelector('section')].every((el) => el.scrollWidth === el.clientWidth && el.scrollHeight === el.clientHeight)))
+      await snap('antenna-compact')
+      await page.setViewportSize({ width: 1440, height: 900 })
+    }
+    await click(closeAntenna)
+    assert.equal(project, originalProject)
+    assert.equal(recordingId, originalRecording)
+    await click('#record')
     const beforeSpatial = project
     const spatialClose = '#spatialDialog .dialogActions .close'
     const calculateSpectrum = async (method) => {
@@ -452,6 +594,7 @@ async function run() {
       assert.equal(await page.inputValue('#calAz'), '')
       assert.equal(await page.inputValue('#calEl'), '')
       assert(await page.isDisabled('#calPreview'))
+      assert(await page.isHidden('#calVerify'))
       await page.fill('#calAz', '37')
       await page.fill('#calEl', '0')
     }
@@ -461,10 +604,128 @@ async function run() {
     await page.fill('#calEl', '0')
     await preview()
     await snap('cal-preview')
+    await click('#calVerify')
+    await visible('#verifyDialog')
+    assert.equal(await page.inputValue('#verifySource'), 'unspecified')
+    assert.equal(await page.locator('#verifyChannels li').count(), 6)
+    assert(await page.isDisabled('#verifyRun'))
+    assert(await page.isDisabled('#verifySave'))
+    const openTrials = async (paths) => {
+      trials = paths
+      await click('#verifyChoose')
+      await page.waitForFunction((n) => document.querySelectorAll('#verifyRows input').length === n, paths.length)
+      assert(!(await page.isChecked('#verifyConfirmed')))
+      assert(await page.isDisabled('#verifySave'))
+    }
+    const bearing = (n) => page.locator('#verifyRows input').nth(n)
+    const verify = async (status) => {
+      await click('#verifyRun')
+      await page.waitForSelector('#verifySummary:visible, #verifyError:visible')
+      assert(await page.isVisible('#verifySummary'), await page.textContent('#verifyError'))
+      assert.equal(verification.status, status)
+      assert(await page.isEnabled('#verifySave'))
+    }
+    const backToCal = '#verifyDialog .dialogActions .close'
+    await snap('verify-empty')
+    fs.copyFileSync(wav, first)
+    await openTrials([first])
+    await bearing(0).fill('121')
+    assert(await page.isDisabled('#verifyRun'))
+    await click('#verifyConfirmed')
+    await click('#verifyRun')
+    await visible('#verifyError')
+    assert.match(await page.textContent('#verifyError'), /重复/)
+    await snap('verify-reused')
+    recording(fixture, first, 121)
+    recording(fixture, second, 359)
+    await openTrials([first, second])
+    await page.selectOption('#verifySource', 'synthetic')
+    await page.fill('#verifyLimit', '181')
+    await bearing(0).fill('121')
+    await bearing(1).fill('1')
+    await click('#verifyConfirmed')
+    assert(await page.isDisabled('#verifyRun'))
+    await page.fill('#verifyLimit', '5')
+    await bearing(1).fill('-361')
+    assert(await page.isDisabled('#verifyRun'))
+    await bearing(1).fill('1')
+    await verify('pass')
+    assert.equal(verification.source, 'synthetic')
+    assert.equal(verification.rows[1].after.error_deg, -2)
+    assert.match(await page.textContent('#verifyRows'), /359°\s+-2°/)
+    assert.match(await page.textContent('#verifyMean'), /1° → 1°/)
+    assert.match(await page.textContent('#verifyWorst'), /2° → 2°/)
+    assert.deepEqual(verification.channels, project.elements.map((e) => e.id))
+    await snap('verify-pass')
+    cancelVerification = true
+    await click('#verifySave')
+    await page.waitForSelector('#verifyStatus:text("已取消")')
+    cancelVerification = false
+    assert(!files.has('verification'))
+    await click('#verifySave')
+    await page.waitForSelector('#verifyStatus:text("已导出")')
+    assert.deepEqual(files.get('verification'), verification)
+    await page.fill('#verifyLimit', '0')
+    assert(await page.isHidden('#verifySummary'))
+    assert(await page.isDisabled('#verifySave'))
+    await verify('fail')
+    assert.match(await page.textContent('#verifyVerdict'), /超限/)
+    await snap('verify-fail')
+    await page.fill('#verifyLimit', '')
+    await page.setViewportSize({ width: 1024, height: 680 })
+    await verify('unrated')
+    assert(await page.locator('#verifyDialog').evaluate((d) => d.scrollWidth === d.clientWidth && d.scrollHeight === d.clientHeight))
+    await snap('verify-compact')
+    await click('#verifyConfirmed')
+    assert(await page.isHidden('#verifySummary'))
+    assert(await page.isDisabled('#verifyRun'))
+    await click('#verifyConfirmed')
+    await verify('unrated')
+    await page.selectOption('#verifySource', 'unspecified')
+    assert(await page.isHidden('#verifySummary'))
+    await bearing(0).fill('201')
+    await verify('ambiguous')
+    assert.match(await page.textContent('#verifyVerdict'), /歧义/)
+    await snap('verify-ambiguous')
+    fs.utimesSync(first, new Date(), new Date(stamps[0] + 30000))
+    await click('#verifySave')
+    await visible('#verifyError')
+    assert.match(await page.textContent('#verifyError'), /已更改/)
+    assert(await page.isDisabled('#verifySave'))
+    const fullBatch = Array.from({ length: 32 }, (_, i) => path.join(dir, 'Verify-' + i + '-batch.wav'))
+    fullBatch.forEach((p, i) => recording(fixture, p, i * 10))
+    await openTrials(fullBatch)
+    assert(await page.locator('#verifyTable').evaluate((table) => table.scrollHeight > table.clientHeight))
+    assert(await page.locator('#verifyDialog').evaluate((d) => d.scrollWidth === d.clientWidth))
+    await page.selectOption('#verifySource', 'recorded')
+    await click('#verifyConfirmed')
+    assert(await page.isDisabled('#verifyRun'))
+    trials = null
+    await click('#verifyChoose')
+    await page.waitForSelector('#verifyStatus:text("已取消选择")')
+    assert.equal(await page.locator('#verifyRows input').count(), 0)
+    assert(await page.isDisabled('#verifyRun'))
+    await openTrials([first])
+    await bearing(0).fill('121')
+    await click('#verifyConfirmed')
+    holdVerification = true
+    await click('#verifyRun')
+    await page.waitForFunction(() => document.getElementById('verifyRun').disabled)
+    await click(backToCal)
+    await click('#calVerify')
+    holdVerification()
+    holdVerification = null
+    assert(await page.isHidden('#verifySummary'))
+    assert(await page.isDisabled('#verifySave'))
+    await click(backToCal)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    assert(await page.isDisabled('#calApply'))
+    assert.equal(project, beforeCalibration)
     await click('#calConfirmed')
     assert(await page.isEnabled('#calApply'))
     await page.fill('#calAz', '38')
     assert(await page.isHidden('#calReview'))
+    assert(await page.isHidden('#calVerify'))
     assert(await page.isDisabled('#calApply'))
     assert.equal(await page.isChecked('#calConfirmed'), false)
     await snap('cal-changed')
@@ -737,9 +998,37 @@ async function run() {
     assert.equal(beam.beam.clipped_samples, 0)
     assert.equal(fs.readFileSync(out).readUInt16LE(22), 1)
     await snap('vertical')
+    await click('#audioDialog .close')
+    const verificationDemo = process.env.ARRAYCRAFT_VERIFICATION_DEMO
+    if (verificationDemo) {
+      const design = fs.readFileSync(path.join(verificationDemo, 'Before.arraycraft'), 'utf8')
+      const request = JSON.parse(fs.readFileSync(path.join(verificationDemo, 'Request.json'), 'utf8'))
+      const expected = JSON.parse(fs.readFileSync(path.join(verificationDemo, 'Verification.json'), 'utf8'))
+      await change(() => page.evaluate((text) => window.arraycraftOpen(text, 'Before.arraycraft'), design))
+      wav = path.join(verificationDemo, expected.calibration_name)
+      await click('#record')
+      await click('#choose')
+      await page.waitForFunction(() => !document.getElementById('calibrate').disabled)
+      await enterCalibration()
+      await click('#calPreview')
+      await visible('#calVerify')
+      await click('#calVerify')
+      await openTrials(expected.rows.map((r) => path.join(verificationDemo, r.name)))
+      for (const [i, degrees] of request.bearings_deg.entries()) await bearing(i).fill(String(degrees))
+      await page.selectOption('#verifySource', request.source)
+      await page.fill('#verifyLimit', String(request.limit_deg))
+      await click('#verifyConfirmed')
+      await verify('pass')
+      assert.deepEqual(verification, expected)
+      await snap('verify-pcb')
+      await click('#verifySave')
+      await page.waitForSelector('#verifyStatus:text("已导出")')
+      await click(backToCal)
+      await click('#calDialog .dialogActions .close')
+      await click('#audioDialog .close')
+    }
     const demo = process.env.ARRAYCRAFT_SPATIAL_DEMO
     if (demo) {
-      await click('#audioDialog .close')
       const design = fs.readFileSync(path.join(demo, 'Array.arraycraft'), 'utf8')
       await change(() => page.evaluate((text) => window.arraycraftOpen(text, 'Array.arraycraft'), design))
       wav = path.join(dir, 'Mixture.wav')
@@ -766,6 +1055,8 @@ async function run() {
       assert.deepEqual(fs.readFileSync(adaptive), fs.readFileSync(path.join(demo, 'MVDR-37.wav')))
       await snap('spatial-dual-export')
     }
+    if (process.env.ARRAYCRAFT_TEST_TRANSLATIONS === '1')
+      await require('./locale.cjs').checkIdentifiers(page, fixture, profile)
     assert.deepEqual(failures, [])
     console.log('ArrayCraft UI OK', dir)
   } catch (error) {

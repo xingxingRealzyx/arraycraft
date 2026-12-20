@@ -1,7 +1,7 @@
 //! Relative channel correction from a synchronous broadband recording.
 //! Raw channels are compared to the first active one, not to the existing
 //! corrections: applying an estimate and calibrating again is idempotent.
-use super::{read, srp::spectra};
+use super::{Recording, read, srp::spectra};
 use crate::catalog::Design;
 use num_complex::Complex64 as C;
 use rustfft::FftPlanner;
@@ -115,16 +115,26 @@ fn peak(gcc: &[C], norm: f64) -> Result<(f64, f64), String> {
 /// Angles describe the calibration source in the array frame, independently
 /// of the design's beam steering direction. Disabled rows stay untouched.
 pub fn calibrate(
-    mut design: Design,
+    design: Design,
     path: &Path,
     azimuth_deg: f64,
     elevation_deg: f64,
 ) -> Result<CalibrationReport, String> {
-    design.check()?;
+    let reference = check_setup(&design, azimuth_deg, elevation_deg)?;
+    let recording = read(&design.project, path)?;
+    fit(design, &recording, reference, azimuth_deg, elevation_deg)
+}
+
+pub(super) fn check_setup(
+    design: &Design,
+    azimuth_deg: f64,
+    elevation_deg: f64,
+) -> Result<usize, String> {
+    design.check_recording()?;
     if !(-360.0..=360.0).contains(&azimuth_deg) || !(-90.0..=90.0).contains(&elevation_deg) {
         return Err("校准方位角须在 −360° 至 360°，俯仰角须在 −90° 至 90°".into());
     }
-    let p = &mut design.project;
+    let p = &design.project;
     if p.focus_mm.is_some() || p.elements.iter().any(|e| e.pattern != "omni") {
         return Err("校准只支持远场全向阵列".into());
     }
@@ -140,7 +150,19 @@ pub fn calibrate(
     {
         return Err("校准要求所有启用声道的相位为 0°".into());
     }
-    let recording = read(p, path)?;
+    Ok(reference)
+}
+
+// Call after check_setup. The verification path fingerprints and evaluates
+// the very same decoded samples, even if the file is changed on disk.
+pub(super) fn fit(
+    mut design: Design,
+    recording: &Recording,
+    reference: usize,
+    azimuth_deg: f64,
+    elevation_deg: f64,
+) -> Result<CalibrationReport, String> {
+    let p = &mut design.project;
     if recording.frames < WINDOW {
         return Err("校准需要至少 2,048 帧的同步宽带录音".into());
     }
@@ -160,7 +182,7 @@ pub fn calibrate(
     }
     let mut planner = FftPlanner::new();
     let spec = spectra(
-        &recording,
+        recording,
         p.elements.len(),
         WINDOW,
         spans.min(WINDOWS),

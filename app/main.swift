@@ -10,6 +10,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var pending: URL?
     private var panelActive = false
     private var recording: (id: Int, url: URL, stamp: RecordingStamp)?
+    private var verificationBatch: VerificationBatch?
+    private var verificationReport: (id: Int, text: String)?
+    private var antennaInput: (id: Int, url: URL, stamp: RecordingStamp)?
+    private var antennaReport: (id: Int, text: String)?
     private var audioRequest: Int?
     private var generation = 0
     private var quitting = false
@@ -35,8 +39,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.userContentController.add(self, name: "arraycraft")
+        WorkbenchAppearance.current.apply(to: config.userContentController)
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
+        web.underPageBackgroundColor = .windowBackgroundColor
         window.contentView = web
         #if WORKBENCH_TEST
         window.setContentSize(NSSize(width: 1440, height: 900))
@@ -72,10 +78,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         guard !panelActive else { return false }
         guard window?.isDocumentEdited == true else { return true }
         let alert = NSAlert()
-        alert.messageText = "放弃未保存的更改？"
-        alert.informativeText = "关闭后当前工程的更改会丢失。"
-        alert.addButton(withTitle: "取消")
-        alert.addButton(withTitle: "放弃更改").hasDestructiveAction = true
+        alert.messageText = tr("放弃未保存的更改？", "Discard unsaved changes?")
+        alert.informativeText = tr("关闭后当前工程的更改会丢失。", "Changes to this project will be lost.")
+        alert.addButton(withTitle: tr("取消", "Cancel"))
+        alert.addButton(withTitle: tr("放弃更改", "Discard Changes")).hasDestructiveAction = true
         guard alert.runModal() == .alertSecondButtonReturn else { return false }
         window.isDocumentEdited = false
         return true
@@ -109,6 +115,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let alert = NSAlert()
         alert.messageText = "ArrayCraft"
         alert.informativeText = text
+        alert.addButton(withTitle: tr("确定", "OK"))
         alert.runModal()
         #endif
     }
@@ -132,11 +139,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         generation += 1
         ready = false
+        antennaInput = nil
+        antennaReport = nil
         recording = nil
+        verificationBatch = nil
+        verificationReport = nil
         audioRequest = nil
         for stop in jobs.values { stop.signal() }
         guard !quitting else { return }
-        showError("工作台意外退出，未保存的修改可能丢失。请重新打开工程。")
+        showError(tr("工作台意外退出，未保存的修改可能丢失。请重新打开工程。", "The workbench closed unexpectedly. Unsaved changes may be lost. Please reopen your project."))
         window.isDocumentEdited = false
         load()
     }
@@ -159,6 +170,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         guard !quitting, message.frameInfo.isMainFrame, isLocal(message.frameInfo.request.url),
               let data = message.body as? [String: Any], let action = data["action"] as? String else { return }
         let text = data["text"] as? String ?? ""
+        if action == "appearance" {
+            let previous = WorkbenchAppearance.current
+            guard let json = data["text"] as? String,
+                  let value = WorkbenchAppearance.save(json) else { return }
+            if value.language != previous.language { makeMenu() }
+            value.apply(to: controller)
+            return
+        }
         if action == "dirty" {
             window.isDocumentEdited = text == "1"
             return
@@ -176,18 +195,44 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         switch action {
         case "example", "analyze", "header", "geometry", "profile", "pcb":
             solve(id, action, text)
+        case "antenna":
+            guard let input = antennaInput, data["kind"] as? String == String(input.id) else {
+                return reply(id, tr("请重新导入天线文件。", "Import the antenna file again."), ok: false)
+            }
+            antennaReport = nil
+            solve(id, action, text)
+        case "antenna-file", "antenna-save":
+            choose(id, action, data["kind"] as? String ?? "", "")
         case "calibrate", "check-recording":
             guard let recording, let kind = data["kind"] as? String,
                   let request = try? JSONDecoder().decode(CalibrationRequest.self, from: Data(kind.utf8)),
                   request.id == recording.id else {
-                return reply(id, "请重新选择并检查 WAV 录音。", ok: false)
+                return reply(id, tr("请重新选择并检查 WAV 录音。", "Select and check the WAV recording again."), ok: false)
             }
             solve(id, action, text, audio: recording.url, calibration: request)
+        case "verification-files", "verify", "verification-save":
+            guard let recording, let kind = data["kind"] as? String,
+                  let request = try? JSONDecoder().decode(VerificationRequest.self, from: Data(kind.utf8)),
+                  request.id == recording.id else {
+                return reply(id, tr("校准录音已失效，请重选 WAV。", "The calibration recording has expired. Select the WAV file again."), ok: false)
+            }
+            if action == "verification-files" {
+                return choose(id, action, kind, "")
+            }
+            guard let batch = verificationBatch, request.batch == batch.id else {
+                return reply(id, tr("复验录音已失效，请重选 WAV。", "The verification recordings have expired. Select the WAV files again."), ok: false)
+            }
+            if action == "verify" {
+                verificationReport = nil
+                solve(id, action, text, audio: recording.url, verification: batch)
+            } else {
+                choose(id, action, kind, "")
+            }
         case "spectrum", "mvdr-beam":
             guard let recording, let kind = data["kind"] as? String,
                   let request = try? JSONDecoder().decode(SpatialRequest.self, from: Data(kind.utf8)),
                   request.id == recording.id else {
-                return reply(id, "请重新选择并检查 WAV 录音。", ok: false)
+                return reply(id, tr("请重新选择并检查 WAV 录音。", "Select and check the WAV recording again."), ok: false)
             }
             if action == "spectrum" {
                 solve(id, action, text, audio: recording.url, spatial: request)
@@ -197,15 +242,18 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         case "open", "model", "pcb-file", "save", "inspect-audio", "beamform":
             choose(id, action, data["kind"] as? String ?? "", text)
         default:
-            reply(id, "不支持的操作。", ok: false)
+            reply(id, tr("不支持的操作。", "Unsupported action."), ok: false)
         }
     }
 
     private func solve(_ id: Int, _ action: String, _ text: String, audio: URL? = nil, output: URL? = nil,
-                       calibration: CalibrationRequest? = nil, spatial: SpatialRequest? = nil) {
+                       calibration: CalibrationRequest? = nil, spatial: SpatialRequest? = nil,
+                       verification: VerificationBatch? = nil) {
         let expected = action == "inspect-audio" ? nil : recording?.stamp
+        let antenna = action == "antenna" ? antennaInput : nil
         let solver = Solver(executable: cli, action: action, text: text, audio: audio, output: output,
-                            calibration: calibration, spatial: spatial, recordingStamp: expected)
+                            calibration: calibration, spatial: spatial, recordingStamp: expected,
+                            verification: verification)
         let key = UUID()
         let current = generation
         let stop = DispatchSemaphore(value: 0)
@@ -219,7 +267,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     }
                     return try RecordingStamp(url)
                 }
+                if let antenna { try antenna.stamp.verifyAntenna(antenna.url) }
                 let result = action == "check-recording" ? "" : try solver.run(stop: stop)
+                if let antenna { try antenna.stamp.verifyAntenna(antenna.url) }
                 if let audio, action == "inspect-audio" {
                     try stamp?.verify(audio)
                 }
@@ -237,6 +287,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     if action == "inspect-audio", self.audioRequest == id, let audio, let stamp {
                         self.recording = (id, audio, stamp)
                     }
+                    if action == "verify", let verification, self.verificationBatch?.id == verification.id {
+                        self.verificationReport = (id, outputText)
+                    }
+                    if let antenna, self.antennaInput?.id == antenna.id {
+                        self.antennaReport = (id, outputText)
+                    }
                     self.reply(id, outputText, name: (output ?? audio)?.lastPathComponent ?? "")
                 case .failure(let error):
                     self.reply(id, error.localizedDescription, ok: false)
@@ -245,15 +301,109 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
     }
 
+    private func finishVerification(_ id: Int, _ kind: String, urls: [URL], export: URL? = nil) {
+        do {
+            let request = try JSONDecoder().decode(VerificationRequest.self, from: Data(kind.utf8))
+            guard let recording, request.id == recording.id else {
+                throw HostError(tr("校准录音已失效，请重选 WAV。", "The calibration recording has expired. Select the WAV file again."))
+            }
+            try recording.stamp.verify(recording.url)
+            if let export {
+                guard let batch = verificationBatch, request.batch == batch.id,
+                      let report = verificationReport, request.report == report.id else {
+                    throw HostError(tr("复验结果已失效，请重新复验。", "The results have expired. Run verification again."))
+                }
+                try batch.verify()
+                guard !FileManager.default.fileExists(atPath: export.path) else {
+                    throw HostError(tr("请为复验报告选择新的文件名。", "Choose a new filename for the verification report."))
+                }
+                try Data(report.text.utf8).write(to: export, options: .withoutOverwriting)
+                reply(id, "", name: export.lastPathComponent)
+            } else {
+                let batch = try VerificationBatch(id: id, urls: urls, calibration: recording.stamp)
+                let names = try JSONEncoder().encode(batch.urls.map(\.lastPathComponent))
+                verificationBatch = batch
+                verificationReport = nil
+                reply(id, String(decoding: names, as: UTF8.self))
+            }
+        } catch {
+            reply(id, error.localizedDescription, ok: false)
+        }
+    }
+
+    private func antennaFile(_ id: Int, _ url: URL, report: String? = nil) {
+        do {
+            if let report {
+                guard let input = antennaInput, let result = antennaReport, report == String(result.id) else {
+                    throw HostError(tr("结果已失效，请重新导入天线文件。", "The results have expired. Import the antenna file again."))
+                }
+                try input.stamp.verifyAntenna(input.url)
+                guard !FileManager.default.fileExists(atPath: url.path) else {
+                    throw HostError(tr("请为天线报告选择新的文件名。", "Choose a new filename for the antenna report."))
+                }
+                try Data(result.text.utf8).write(to: url, options: .withoutOverwriting)
+                reply(id, "", name: url.lastPathComponent)
+            } else {
+                let stamp = try RecordingStamp(url)
+                let request = try readText(url)
+                try stamp.verifyAntenna(url)
+                antennaInput = (id, url, stamp)
+                reply(id, request, name: url.lastPathComponent)
+            }
+        } catch { reply(id, error.localizedDescription, ok: false) }
+    }
+
     private func choose(_ id: Int, _ action: String, _ kind: String, _ text: String, spatial: SpatialRequest? = nil) {
-        guard !panelActive else { return reply(id, "请先关闭文件对话框。", ok: false) }
+        guard !panelActive else { return reply(id, tr("请先关闭文件对话框。", "Close the file dialog first."), ok: false) }
         let panel: NSSavePanel
         let input = recording?.url
         switch action {
+        case "antenna-file":
+            antennaInput = nil
+            antennaReport = nil
+            #if WORKBENCH_TEST
+            if let url = workbenchAntenna { return antennaFile(id, url) }
+            #endif
+            let picker = NSOpenPanel()
+            picker.allowedContentTypes = [.json]
+            picker.message = tr("导入天线阵列请求或 EMCraft 单频辐射数据", "Import an antenna array request or single-frequency radiation data from EMCraft")
+            panel = picker
+        case "antenna-save":
+            #if WORKBENCH_TEST
+            if let url = workbenchAntennaOutput { return antennaFile(id, url, report: kind) }
+            #endif
+            panel = NSSavePanel()
+            panel.allowedContentTypes = [.json]
+            panel.nameFieldStringValue = "ArrayCraft-antenna.json"
+        case "verification-files":
+            verificationBatch = nil
+            verificationReport = nil
+            #if WORKBENCH_TEST
+            if let files = workbenchVerification {
+                return finishVerification(id, kind, urls: files)
+            }
+            #endif
+            let picker = NSOpenPanel()
+            picker.canChooseDirectories = false
+            picker.allowsMultipleSelection = true
+            picker.allowedContentTypes = [.wav]
+            picker.message = tr("选择 1 至 32 个未参与校准的水平远场 WAV 文件", "Select 1–32 independent horizontal far-field WAV recordings")
+            panel = picker
+        case "verification-save":
+            #if WORKBENCH_TEST
+            if let output = workbenchVerificationOutput {
+                return finishVerification(id, kind, urls: [], export: output)
+            }
+            #endif
+            panel = NSSavePanel()
+            panel.allowedContentTypes = [.json]
+            panel.nameFieldStringValue = "ArrayCraft-verification.json"
         case "open", "model", "pcb-file", "inspect-audio":
             if action == "inspect-audio" {
                 // A failed or canceled replacement must never reuse an earlier WAV.
                 recording = nil
+                verificationBatch = nil
+                verificationReport = nil
                 audioRequest = id
                 #if WORKBENCH_TEST
                 if let file = workbenchRecording {
@@ -266,11 +416,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             picker.canChooseDirectories = false
             picker.allowsMultipleSelection = false
             picker.allowedContentTypes = [action == "open" ? project : action == "inspect-audio" ? .wav : .json]
-            if action == "pcb-file" { picker.message = "选择 PCBCraft 导出的声孔 JSON 文件" }
+            if action == "pcb-file" { picker.message = tr("选择 PCBCraft 导出的声孔 JSON 文件", "Choose the acoustic port JSON file exported by PCBCraft") }
             panel = picker
         case "beamform", "mvdr-beam":
             guard let recording, kind == String(recording.id) else {
-                return reply(id, "请重新选择并检查 WAV 录音。", ok: false)
+                return reply(id, tr("请重新选择并检查 WAV 录音。", "Select and check the WAV recording again."), ok: false)
             }
             #if WORKBENCH_TEST
             if action == "mvdr-beam", let file = workbenchBeam {
@@ -283,26 +433,48 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         default:
             let types = ["project": "arraycraft", "report": "json", "positions": "csv",
                          "pattern": "csv", "header": "h"]
-            guard let ext = types[kind] else { return reply(id, "导出类型无效。", ok: false) }
+            guard let ext = types[kind] else { return reply(id, tr("导出类型无效。", "Invalid export format."), ok: false) }
             panel = NSSavePanel()
             panel.allowedContentTypes = [kind == "project" ? project : UTType(filenameExtension: ext) ?? .plainText]
             panel.nameFieldStringValue = "ArrayCraft-\(kind).\(ext)"
         }
+        switch action {
+        case "open": panel.title = tr("打开工程", "Open Project")
+        case "model": panel.title = tr("导入麦克风模型", "Import Microphone Model")
+        case "pcb-file": panel.title = tr("导入声孔", "Import Acoustic Ports")
+        case "inspect-audio": panel.title = tr("选择多声道录音", "Choose Multichannel Recording")
+        case "antenna-file": panel.title = tr("导入天线阵列", "Import Antenna Array")
+        case "verification-files": panel.title = tr("选择复验录音", "Choose Verification Recordings")
+        case "beamform", "mvdr-beam": panel.title = tr("导出波束音频", "Export Beamformed Audio")
+        case "save" where kind == "project": panel.title = tr("保存工程", "Save Project")
+        default: panel.title = tr("导出", "Export")
+        }
         panelActive = true
         let current = generation
+        localizePanel(panel)
         panel.beginSheetModal(for: window) { response in
             self.panelActive = false
             guard current == self.generation, !self.quitting else { return }
-            guard response == .OK, let url = panel.url else {
+            guard response == .OK else {
                 return self.reply(id, "", ok: false, canceled: true)
             }
+            if action == "verification-files", let picker = panel as? NSOpenPanel {
+                return self.finishVerification(id, kind, urls: picker.urls)
+            }
+            guard let url = panel.url else { return self.reply(id, "", ok: false, canceled: true) }
             do {
                 switch action {
+                case "antenna-file":
+                    self.antennaFile(id, url)
+                case "antenna-save":
+                    self.antennaFile(id, url, report: kind)
+                case "verification-save":
+                    self.finishVerification(id, kind, urls: [], export: url)
                 case "inspect-audio":
                     self.solve(id, action, text, audio: url)
                 case "beamform", "mvdr-beam":
                     guard let current = self.recording, kind == String(current.id) else {
-                        return self.reply(id, "请重新选择并检查 WAV 录音。", ok: false)
+                        return self.reply(id, tr("请重新选择并检查 WAV 录音。", "Select and check the WAV recording again."), ok: false)
                     }
                     self.solve(id, action, text, audio: input, output: url, spatial: spatial)
                 case "save":
@@ -316,6 +488,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     private func makeMenu() {
+        let tr = WorkbenchAppearance.current.label
         let bar = NSMenu()
         func submenu(_ title: String) -> NSMenu {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -325,30 +498,38 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return menu
         }
         let app = submenu("ArrayCraft")
-        app.addItem(withTitle: "关于 ArrayCraft", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-        app.addItem(withTitle: "检查更新…", action: #selector(checkUpdates), keyEquivalent: "").target = self
+        app.addItem(withTitle: tr("关于 ArrayCraft", "About ArrayCraft"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: tr("检查更新…", "Check for Updates…"), action: #selector(checkUpdates), keyEquivalent: "").target = self
         app.addItem(.separator())
-        app.addItem(withTitle: "隐藏 ArrayCraft", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "退出 ArrayCraft", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        let file = submenu("文件")
-        let edit = submenu("编辑")
-        for (action, title, key) in [("new", "新建", "n"), ("open", "打开…", "o"),
-                                     ("save", "保存…", "s"), ("undo", "撤销", "z")] {
+        app.addItem(withTitle: tr("外观与语言…", "Appearance & Language…"),
+                    action: #selector(openAppearance), keyEquivalent: ",").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: tr("隐藏 ArrayCraft", "Hide ArrayCraft"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: tr("退出 ArrayCraft", "Quit ArrayCraft"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = submenu(tr("文件", "File"))
+        let edit = submenu(tr("编辑", "Edit"))
+        for (action, title, key) in [("new", tr("新建", "New"), "n"), ("open", tr("打开…", "Open…"), "o"),
+                                     ("save", tr("保存…", "Save…"), "s"), ("undo", tr("撤销", "Undo"), "z")] {
             let item = (action == "undo" ? edit : file).addItem(withTitle: title, action: #selector(command(_:)), keyEquivalent: key)
             item.representedObject = action
             item.target = self
         }
         file.addItem(.separator())
-        file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        for (title, key, selector) in [("剪切", "x", "cut:"), ("复制", "c", "copy:"),
-                                        ("粘贴", "v", "paste:"), ("全选", "a", "selectAll:")] {
+        file.addItem(withTitle: tr("关闭窗口", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        for (title, key, selector) in [(tr("剪切", "Cut"), "x", "cut:"), (tr("复制", "Copy"), "c", "copy:"),
+                                        (tr("粘贴", "Paste"), "v", "paste:"), (tr("全选", "Select All"), "a", "selectAll:")] {
             edit.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
         }
-        let windows = submenu("窗口")
-        windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windows.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        let windows = submenu(tr("窗口", "Window"))
+        windows.addItem(withTitle: tr("最小化", "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: tr("缩放", "Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         NSApp.windowsMenu = windows
         NSApp.mainMenu = bar
+    }
+
+    @objc private func openAppearance() {
+        guard ready, !panelActive, window.attachedSheet == nil else { return }
+        send("window.openCraftAppearance()", [:])
     }
 
     private var updater: Process?
@@ -364,15 +545,20 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let process = Process()
         process.executableURL = helper
         process.arguments = ["--product", "arraycraft"]
+        let appearance = WorkbenchAppearance.current
+        var environment = ProcessInfo.processInfo.environment
+        environment["CRAFT_UI_THEME"] = appearance.theme.rawValue
+        environment["CRAFT_UI_LANGUAGE"] = appearance.language.rawValue
+        process.environment = environment
         do {
             guard helper.resolvingSymlinksInPath() == helper else { throw CocoaError(.fileReadInvalidFileName) }
             try process.run()
             updater = process
         } catch {
             let alert = NSAlert()
-            alert.messageText = "缺少更新工具"
-            alert.informativeText = "此版本未包含可用的更新工具，请使用完整的套件预览包。"
-            alert.addButton(withTitle: "确定")
+            alert.messageText = tr("缺少更新工具", "Updater Unavailable")
+            alert.informativeText = tr("此版本未包含可用的更新工具，请使用完整的套件预览包。", "This build does not include a working updater. Use the full suite preview package.")
+            alert.addButton(withTitle: tr("确定", "OK"))
             alert.beginSheetModal(for: window)
         }
     }

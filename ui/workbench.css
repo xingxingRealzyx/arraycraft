@@ -1,14 +1,12 @@
 :root {
-  --ink: #172e3c;
-  --muted: #596f80;
-  --hair: #dfe7eb;
-  --teal: #007e76;
-  --tint: #e7f6f3;
+  --warning-panel: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  --error-panel: color-mix(in srgb, var(--danger) 10%, var(--panel));
   --mono: Menlo, monospace;
   --pad: 18px;
   --row: 44px;
   font:
-    14px -apple-system,
+    13px Inter,
+    -apple-system,
     BlinkMacSystemFont,
     'PingFang SC',
     sans-serif;
@@ -20,9 +18,10 @@
   min-width: 0;
 }
 body {
+  background: var(--panel);
   margin: 0;
   display: grid;
-  grid-template-rows: 64px minmax(0, 1fr) 34px;
+  grid-template-rows: 50px minmax(0, 1fr) 30px;
   height: 100vh;
   overflow: hidden;
 }
@@ -51,8 +50,8 @@ button {
   padding: 6px 9px;
 }
 button:hover {
-  background: #f0f6f7;
-  color: var(--teal);
+  background: var(--hover);
+  color: var(--blue);
 }
 button:active {
   filter: brightness(0.94);
@@ -64,17 +63,17 @@ button:disabled {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 2px solid #2ac7af;
+  outline: 2px solid var(--blue);
   outline-offset: 1px;
 }
 button.primary {
-  background: var(--teal);
+  background: var(--primary);
   color: white;
   padding: 0 17px;
   height: 36px;
 }
 button.primary:hover {
-  background: #006e66;
+  background: #244fcf;
 }
 svg {
   width: 19px;
@@ -82,7 +81,7 @@ svg {
   flex: none;
 }
 .link {
-  color: var(--teal);
+  color: var(--blue);
   font-size: 13px;
   font-weight: 500;
   margin-right: -7px;
@@ -102,29 +101,29 @@ h2,
   align-items: center;
 }
 header {
-  padding: 0 18px;
-  border-bottom: 1px solid var(--hair);
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
   gap: 4px;
 }
 .brand {
-  width: 36px;
-  margin-right: 6px;
+  width: 28px;
+  margin-right: 4px;
 }
 header b {
-  font-size: 21px;
-  letter-spacing: -0.7px;
+  font-size: 15px;
+  color: var(--ink);
 }
 i {
   width: 1px;
   height: 24px;
-  background: var(--hair);
+  background: var(--line);
   margin: 0 9px;
 }
 header b + i {
   margin: 0 12px;
 }
 #name {
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 600;
   border-radius: 5px;
   width: clamp(128px, 30vw, 435px);
@@ -134,10 +133,10 @@ header b + i {
 }
 #name:focus,
 #name:hover {
-  background: #f4f8fa;
+  background: var(--hover);
 }
 #changed {
-  color: var(--teal);
+  color: var(--blue);
   font-size: 10px;
 }
 .space {
@@ -145,10 +144,10 @@ header b + i {
 }
 .actions {
   position: relative;
-  margin-left: 24px;
+  margin-left: 8px;
 }
 #export {
-  min-width: 108px;
+  min-width: 92px;
   gap: 10px;
 }
 .chevron {
@@ -162,9 +161,9 @@ header b + i {
 #exports {
   position: absolute;
   right: 0;
-  top: 44px;
-  background: white;
-  border: 1px solid var(--hair);
+  top: 38px;
+  background: var(--panel);
+  border: 1px solid var(--line);
   width: 232px;
   z-index: 12;
   box-shadow: 0 8px 26px #16354320;
@@ -188,22 +187,23 @@ aside,
 #delays {
   overflow: auto;
   scrollbar-width: thin;
-  scrollbar-color: #c4d4da transparent;
+  scrollbar-color: var(--line) transparent;
 }
 aside:first-child {
-  border-right: 1px solid var(--hair);
+  border-right: 1px solid var(--line);
 }
 aside:last-child {
-  border-left: 1px solid var(--hair);
+  border-left: 1px solid var(--line);
 }
 section {
   padding: 16px var(--pad);
 }
 section + section {
-  border-top: 1px solid var(--hair);
+  border-top: 1px solid var(--line);
 }
 h2 {
-  font-size: 16px;
+  font-size: 14px;
+  color: var(--ink);
   font-weight: 600;
   margin: 0;
   min-height: 28px;
@@ -223,8 +223,8 @@ h2 {
   gap: 5px;
   font-size: 13px;
   padding: 7px 0;
-  border: 1px solid var(--hair);
-  height: 62px;
+  border: 1px solid var(--line);
+  height: 56px;
   color: var(--muted);
 }
 #geometry svg {
@@ -232,9 +232,9 @@ h2 {
   height: 25px;
 }
 #geometry button.on {
-  background: var(--tint);
-  border-color: var(--teal);
-  color: var(--teal);
+  background: var(--selection);
+  border-color: var(--blue);
+  color: var(--blue);
 }
 label {
   display: flex;
@@ -249,7 +249,7 @@ select {
   align-items: center;
   height: 34px;
   width: 58%;
-  border: 1px solid #cbd7df;
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 0 11px;
   font-size: 13px;
@@ -257,7 +257,7 @@ select {
   white-space: nowrap;
 }
 input[type='number'] {
-  font: 14px var(--mono);
+  font: 13px var(--mono);
   color: var(--ink);
   width: 100%;
   appearance: textfield;
@@ -268,17 +268,17 @@ input::-webkit-outer-spin-button {
   -webkit-appearance: none;
 }
 label span:focus-within {
-  border-color: var(--teal);
-  box-shadow: 0 0 0 3px #00807312;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--selection);
 }
 label span input:focus {
   outline: none;
 }
 label span:has(input:invalid) {
-  border-color: #c96635;
+  border-color: var(--danger);
 }
 .segments {
-  background: #eff3f6;
+  background: var(--bg);
   border-radius: 7px;
   padding: 2px;
   font-size: 13px;
@@ -291,8 +291,8 @@ label span:has(input:invalid) {
   padding: 0 10px;
 }
 .segments .on {
-  background: white;
-  color: var(--teal);
+  background: var(--panel);
+  color: var(--blue);
   font-weight: 600;
   box-shadow: 0 1px 3px #1638481a;
 }
@@ -303,7 +303,7 @@ input[type='range'] {
   display: block;
   margin: 11px 0 5px;
   width: 100%;
-  accent-color: var(--teal);
+  accent-color: var(--blue);
   height: 16px;
   cursor: pointer;
 }
@@ -331,9 +331,9 @@ aside p {
   border-radius: 50%;
   width: 12px;
   height: 12px;
-  background: var(--teal);
-  border: 3px solid #fff;
-  box-shadow: 0 0 0 1.5px var(--teal);
+  background: var(--blue);
+  border: 3px solid var(--panel);
+  box-shadow: 0 0 0 1.5px var(--blue);
   margin-left: 2px;
 }
 aside p {
@@ -348,7 +348,7 @@ article {
 #scene {
   position: relative;
   overflow: hidden;
-  background: #102936;
+  background: #101d32;
 }
 canvas {
   display: block;
@@ -372,8 +372,8 @@ canvas {
 }
 .canvasTools button,
 .canvasTools .segments {
-  color: #deedf3;
-  background: #213e4c;
+  color: #e2ecff;
+  background: #223654;
   pointer-events: auto;
 }
 .canvasTools .segments {
@@ -386,21 +386,21 @@ canvas {
 .canvasTools .segments .on,
 .canvasTools button:hover {
   color: white;
-  background: #395e6d;
+  background: #375886;
 }
 .canvasTools > button {
   width: 34px;
   height: 34px;
-  border: 1px solid #355362;
+  border: 1px solid #3e5679;
 }
 #hint {
   position: absolute;
   bottom: 18px;
   right: 19px;
-  color: #abc6d0;
+  color: #b1c1db;
   font-size: 12px;
   pointer-events: none;
-  text-shadow: 0 1px 3px #102936;
+  text-shadow: 0 1px 3px #101d32;
 }
 #lower {
   padding: 0;
@@ -408,7 +408,7 @@ canvas {
   grid-template-rows: 52px minmax(0, 1fr);
 }
 .tabs {
-  border-bottom: 1px solid var(--hair);
+  border-bottom: 1px solid var(--line);
   padding: 0 22px;
   gap: 28px;
 }
@@ -417,10 +417,10 @@ canvas {
   height: 100%;
   padding: 0 1px;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 13px;
 }
 .tabs > button.on {
-  box-shadow: inset 0 -3px var(--teal);
+  box-shadow: inset 0 -3px var(--blue);
   font-weight: 600;
   color: var(--ink);
 }
@@ -438,11 +438,11 @@ th,
 td {
   text-align: left;
   height: 36px;
-  border-bottom: 1px solid var(--hair);
+  border-bottom: 1px solid var(--line);
   padding: 0 7px;
 }
 th {
-  background: #f3f7f9;
+  background: var(--bg);
   position: sticky;
   top: 0;
   height: 33px;
@@ -469,7 +469,7 @@ td:first-child:before,
   width: 8px;
   height: 8px;
   border-radius: 100%;
-  background: var(--teal);
+  background: var(--blue);
   margin-right: 9px;
 }
 td:last-child {
@@ -486,7 +486,7 @@ td button {
 }
 #channels tr:hover,
 #channels tr.selected {
-  background: var(--tint);
+  background: var(--selection);
 }
 #results {
   --pad: 22px;
@@ -549,20 +549,20 @@ td button {
   text-overflow: ellipsis;
 }
 #delays .bar {
-  background: #e9f1f3;
+  background: var(--line);
   height: 6px;
   border-radius: 6px;
 }
 .bar span {
   display: block;
   height: 100%;
-  background: #13a28f;
+  background: var(--blue);
   border-radius: 6px;
 }
 footer {
   padding: 0 18px;
-  background: #f4f7f9;
-  border-top: 1px solid var(--hair);
+  background: var(--bg);
+  border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 12px;
 }
@@ -571,7 +571,7 @@ footer i {
   margin: 0 16px;
 }
 #status {
-  color: var(--teal);
+  color: var(--good);
   font-weight: 500;
   gap: 2px;
   padding: 3px 0;
@@ -580,27 +580,28 @@ footer i {
   justify-content: flex-start;
 }
 footer.warn {
-  background: #fff6e6;
+  background: var(--warning-panel);
 }
 .warn #status {
-  color: #985c00;
+  color: var(--warn);
 }
 .warn #status:before {
-  background: #bc7100;
+  background: var(--warn);
 }
 footer.error {
-  background: #fff0ee;
+  background: var(--error-panel);
 }
 .error #status {
-  color: #a4332c;
+  color: var(--danger);
 }
 .error #status:before {
-  background: #b3483f;
+  background: var(--danger);
 }
 dialog {
   padding: 0;
-  border: 0;
-  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
   width: 530px;
   max-height: 92vh;
   overflow: auto;
@@ -608,12 +609,13 @@ dialog {
   box-shadow: 0 14px 55px #0d263338;
 }
 dialog::backdrop {
-  background: #0a202e61;
+  background: #0b172c66;
 }
 dialog h2 {
-  height: 60px;
+  font-size: 16px;
+  height: 54px;
   padding: 0 24px;
-  border-bottom: 1px solid var(--hair);
+  border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 dialog section {
@@ -628,7 +630,7 @@ dialog select {
 }
 dialog label input + input {
   padding-left: 7px;
-  border-left: 1px solid var(--hair);
+  border-left: 1px solid var(--line);
 }
 .dialogActions {
   display: flex;
@@ -639,7 +641,7 @@ dialog label input + input {
 .dialogActions button:not(.primary) {
   height: 36px;
   min-width: 72px;
-  border: 1px solid var(--hair);
+  border: 1px solid var(--line);
 }
 dialog p {
   white-space: pre-wrap;
@@ -652,30 +654,30 @@ dialog p {
 .panel {
   padding: 14px 17px;
   border-radius: 8px;
-  background: #f3f7f9;
+  background: var(--bg);
   margin: 16px 0;
   overflow-wrap: anywhere;
 }
 .panel code {
-  color: var(--teal);
+  color: var(--blue);
 }
 #import {
   min-width: 165px;
 }
 #remove {
-  color: #a4403a;
+  color: var(--danger);
 }
 #audioDialog .panel {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: var(--tint);
+  background: var(--selection);
 }
 #choose {
-  color: #006e66;
+  color: var(--blue);
 }
 #choose:disabled {
-  color: #566d69;
+  color: var(--text);
   opacity: 1;
   background: transparent;
 }
@@ -700,7 +702,7 @@ body[data-state='busy'] #results {
     --row: 40px;
   }
   body {
-    grid-template-rows: 56px minmax(0, 1fr) 30px;
+    grid-template-rows: 50px minmax(0, 1fr) 30px;
   }
   #settings section {
     padding-block: 11px;
@@ -796,7 +798,7 @@ body[data-state='error'] article {
 #freqSlider::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 3px;
-  background: linear-gradient(to right, var(--teal) var(--position), #dfe8eb var(--position));
+  background: linear-gradient(to right, var(--blue) var(--position), var(--line) var(--position));
 }
 #freqSlider::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -804,8 +806,8 @@ body[data-state='error'] article {
   height: 15px;
   margin-top: -5.5px;
   border-radius: 50%;
-  background: white;
-  border: 3px solid var(--teal);
+  background: var(--panel);
+  border: 3px solid var(--blue);
   box-shadow: 0 1px 2px #15384a15;
 }
 #detail {
@@ -844,11 +846,11 @@ body[data-state='error'] article {
   font-size: 14px;
 }
 #pcbSource {
-  color: var(--teal);
+  color: var(--blue);
   overflow-wrap: anywhere;
 }
 #pcbSource.modified {
-  color: #95570d;
+  color: var(--warn);
 }
 #pcbDialog {
   width: min(600px, 94vw);
@@ -865,7 +867,7 @@ body[data-state='error'] article {
   margin: 8px 0 16px;
 }
 #pcbDialog .panel {
-  background: var(--tint);
+  background: var(--selection);
 }
 #pcbDialog .panel p,
 #pcbError p {
@@ -873,16 +875,16 @@ body[data-state='error'] article {
 }
 #pcbChoose {
   flex-shrink: 0;
-  color: #006e66;
+  color: var(--blue);
 }
 #pcbError {
-  background: #fff0ee;
+  background: var(--error-panel);
   padding: 12px 16px;
   border-radius: 7px;
 }
 #pcbError,
 #pcbReason {
-  color: #a4332c;
+  color: var(--danger);
 }
 #pcbDialog strong {
   font-weight: 600;
@@ -920,7 +922,7 @@ body[data-state='error'] article {
   user-select: text;
 }
 #pcbTable td:first-child {
-  color: var(--teal);
+  color: var(--blue);
 }
 #pcbTable td:first-child:before {
   display: none;
@@ -941,15 +943,15 @@ body[data-state='error'] article {
 #pcbTable button {
   width: 27px;
   height: 26px;
-  color: var(--teal);
-  border: 1px solid var(--hair);
-  background: white;
+  color: var(--blue);
+  border: 1px solid var(--line);
+  background: var(--panel);
   margin-right: 4px;
   font: 16px system-ui;
 }
 #pcbTable tbody tr:hover,
 #pcbTable tbody tr:focus-within {
-  background: var(--tint);
+  background: var(--selection);
 }
 #pcbDialog label {
   justify-content: flex-start;
@@ -959,7 +961,7 @@ body[data-state='error'] article {
   color: var(--ink);
 }
 #pcbConfirmed {
-  accent-color: var(--teal);
+  accent-color: var(--blue);
   width: 16px;
   height: 16px;
 }
@@ -989,7 +991,7 @@ body[data-state='error'] article {
   gap: 16px;
 }
 #calDialog .panel {
-  background: var(--tint);
+  background: var(--selection);
   margin: 2px 0 17px;
   padding: 9px 16px;
   justify-content: space-between;
@@ -1003,7 +1005,7 @@ body[data-state='error'] article {
 }
 #calDialog #calReference,
 #calRows .reference {
-  color: var(--teal);
+  color: var(--blue);
   font-weight: 600;
 }
 #calDialog #calReference {
@@ -1020,7 +1022,7 @@ body[data-state='error'] article {
 .calDirection label span {
   width: 112px;
   padding: 0 9px;
-  background: #f3f7f9;
+  background: var(--bg);
 }
 .calDirection input[type='number'] {
   font-size: 13px;
@@ -1030,26 +1032,26 @@ body[data-state='error'] article {
   height: 36px;
 }
 #calPreview:not(.primary) {
-  border: 1px solid var(--hair);
+  border: 1px solid var(--line);
 }
 #calApply {
   min-width: 130px;
 }
 #calError {
-  background: #fff0ee;
+  background: var(--error-panel);
   border-radius: 7px;
   padding: 12px 16px;
 }
 #calDialog #calError strong,
 #calReason {
-  color: #a4332c;
+  color: var(--danger);
 }
 #calReason {
   margin: 4px 0 0;
 }
 #calWarnings,
 #calStatus {
-  color: #95570d;
+  color: var(--warn);
 }
 #calTable {
   overflow: auto;
@@ -1088,7 +1090,7 @@ body[data-state='error'] article {
   color: var(--ink);
 }
 #calConfirmed {
-  accent-color: var(--teal);
+  accent-color: var(--blue);
   width: 16px;
   height: 16px;
 }
@@ -1125,7 +1127,7 @@ body[data-state='error'] article {
 #spatialDialog .panel {
   margin: 2px 0 16px;
   padding: 12px 16px;
-  background: var(--tint);
+  background: var(--selection);
 }
 #spatialDialog .panel span,
 #spatialBand {
@@ -1150,7 +1152,7 @@ body[data-state='error'] article {
   width: 92px;
   height: 36px;
   padding: 0 8px;
-  background: #f3f7f9;
+  background: var(--bg);
 }
 #spatialControls label:first-of-type span {
   width: 58px;
@@ -1159,13 +1161,13 @@ body[data-state='error'] article {
   min-width: 126px;
 }
 #spatialDialog #spatialError {
-  color: #a4332c;
-  background: #fff0ee;
+  color: var(--danger);
+  background: var(--error-panel);
   padding: 12px 16px;
   border-radius: 7px;
 }
 #spatialDialog #spatialWarnings {
-  color: #95570d;
+  color: var(--warn);
   max-height: 62px;
   overflow-y: auto;
 }
@@ -1195,7 +1197,7 @@ body[data-state='error'] article {
 #spatialTargets label {
   cursor: pointer;
   height: 36px;
-  border: 1px solid var(--hair);
+  border: 1px solid var(--line);
   border-radius: 6px;
   font: 13px var(--mono);
   padding-inline: 13px;
@@ -1205,17 +1207,17 @@ body[data-state='error'] article {
   color: var(--ink);
 }
 #spatialTargets label:has(input:checked) {
-  background: var(--tint);
-  border-color: var(--teal);
-  color: var(--teal);
+  background: var(--selection);
+  border-color: var(--blue);
+  color: var(--blue);
 }
 #spatialTargets input {
   width: 14px;
   height: 14px;
-  accent-color: var(--teal);
+  accent-color: var(--blue);
 }
 #spatialDialog #spatialStatus.saved {
-  color: var(--teal);
+  color: var(--blue);
 }
 #spatialBeam {
   min-width: 180px;
@@ -1240,5 +1242,510 @@ body[data-state='error'] article {
   }
   #spatialDialog #spatialWarnings {
     max-height: 46px;
+  }
+}
+
+#verifyDialog {
+  width: min(876px, 94vw);
+}
+#verifyDialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+#verifyDialog section {
+  overflow: auto;
+  padding-block: 14px 6px;
+}
+#verifyDialog h2,
+#verifyDialog .dialogActions {
+  flex: none;
+}
+#verifyDialog .panel,
+.verifyControls,
+.verifyOrder,
+#verifySummary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+#verifyDialog .panel {
+  justify-content: space-between;
+  background: var(--selection);
+  padding-block: 13px;
+  margin: 2px 0 16px;
+}
+#verifyMeta {
+  flex: none;
+  color: var(--muted);
+}
+.verifyControls {
+  gap: 28px;
+}
+.verifyControls label {
+  gap: 12px;
+  height: 36px;
+}
+.verifyControls select,
+.verifyControls span,
+#verifyRows label {
+  background: var(--bg);
+  color: var(--ink);
+  height: 36px;
+  width: 106px;
+  font-size: 14px;
+}
+.verifyControls select {
+  width: 148px;
+}
+#verifyChoose {
+  border: 1px solid var(--line);
+  min-width: 137px;
+  height: 36px;
+}
+.verifyOrder {
+  align-items: baseline;
+  color: var(--muted);
+  margin-top: 12px;
+}
+#verifyChannels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 25px;
+  flex: 1;
+  padding: 0;
+  margin: 0;
+  max-height: 65px;
+  overflow: auto;
+  list-style-position: inside;
+  color: var(--ink);
+  font: 13px/1.3 var(--mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#verifyChannels li::marker {
+  color: var(--muted);
+}
+.verifyConfirm {
+  margin-block: 7px 10px;
+  justify-content: flex-start;
+  color: var(--ink);
+  font-weight: 500;
+  gap: 10px;
+  height: 30px;
+}
+#verifyConfirmed {
+  accent-color: var(--blue);
+  width: 16px;
+  height: 16px;
+}
+#verifyTable {
+  max-height: clamp(126px, calc(92vh - 449px), 304px);
+  overflow: auto;
+}
+#verifyTable table {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+#verifyTable td,
+#verifyTable th {
+  padding-inline: 10px;
+  text-align: left;
+}
+#verifyTable th:first-child {
+  width: 26%;
+}
+#verifyTable th:nth-child(2) {
+  width: 16%;
+}
+#verifyTable th:last-child {
+  width: 13%;
+}
+#verifyTable td {
+  height: 45px;
+  font-size: 13px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+#verifyTable td:first-child:before {
+  display: none;
+}
+#verifyRows label {
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  width: 100%;
+  max-width: 101px;
+  padding: 0 10px;
+  height: 32px;
+}
+#verifyRows input {
+  font-size: 13px;
+}
+#verifyTable td:nth-child(3),
+#verifyTable td:nth-child(4) {
+  font-family: var(--mono);
+  white-space: pre-wrap;
+}
+#verifyTable td:nth-child(3),
+#verifyDialog .unrated {
+  color: var(--muted);
+}
+#verifyEmpty {
+  text-align: center;
+  margin: 0;
+  padding: 22px;
+  border-bottom: 1px solid var(--line);
+}
+#verifySummary {
+  background: var(--bg);
+  border-radius: 7px;
+  margin: 12px 0 4px;
+  padding: 14px;
+  justify-content: space-between;
+  user-select: text;
+}
+#verifySummary b {
+  font: 500 14px var(--mono);
+}
+#verifyDialog .pass,
+#verifyRows td:last-child {
+  font-weight: 600;
+}
+#verifyDialog .pass {
+  color: var(--good);
+}
+#verifyDialog .ambiguous,
+#verifyWarnings {
+  color: var(--warn);
+}
+#verifyWarnings {
+  max-height: 86px;
+  overflow: auto;
+  font-size: 13px;
+}
+#verifyError,
+#verifyDialog .fail {
+  color: var(--danger);
+}
+#verifyError {
+  background: var(--error-panel);
+  border-radius: 7px;
+  padding: 11px 14px;
+}
+#verifySave {
+  min-width: 123px;
+}
+#verifyRun {
+  min-width: 134px;
+}
+@media (max-height: 760px) {
+  #verifyDialog {
+    width: min(820px, 94vw);
+  }
+  #verifyDialog section {
+    padding: 9px 20px 2px;
+  }
+  #verifyDialog .panel {
+    margin-bottom: 10px;
+    padding: 9px 15px;
+  }
+  #verifyTable td {
+    height: 41px;
+  }
+  #verifyWarnings {
+    max-height: 46px;
+  }
+}
+
+header button {
+  flex: none;
+}
+#antenna {
+  margin-left: 4px;
+}
+#antennaDialog {
+  width: min(848px, 94vw);
+}
+#antennaDialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+#antennaDialog h2,
+#antennaDialog .dialogActions {
+  flex: none;
+}
+#antennaDialog section {
+  padding-block: 14px 4px;
+  overflow: auto;
+}
+#antennaDialog .panel,
+.antennaPeak,
+.antennaLegend,
+.antennaValues,
+.antennaOptions {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+#antennaDialog .panel {
+  background: var(--selection);
+  padding: 8px 12px 8px 16px;
+  margin: 2px 0 16px;
+}
+#antennaMeta {
+  font-size: 13px;
+  color: var(--muted);
+}
+#antennaChoose,
+#antennaPeak {
+  border: 1px solid var(--line);
+  min-width: 114px;
+  height: 36px;
+}
+#antennaChoose {
+  margin-left: auto;
+  background: var(--panel);
+}
+#antennaChoose:hover {
+  border-color: var(--blue);
+}
+.antennaPeak {
+  border-bottom: 1px solid var(--line);
+  padding: 3px 0 16px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+#antennaGain {
+  color: var(--ink);
+  font-size: 18px;
+}
+#antennaDirection {
+  color: var(--ink);
+}
+#antennaCoupling {
+  margin-left: auto;
+  font-size: 13px;
+}
+.antennaOptions,
+.antennaValues {
+  justify-content: space-between;
+}
+.antennaOptions {
+  margin: 11px 0 14px;
+}
+.antennaOptions label {
+  gap: 9px;
+  height: 36px;
+}
+#antennaAxis {
+  font-weight: 400;
+  white-space: nowrap;
+}
+.antennaOptions select {
+  background: var(--bg);
+  color: var(--ink);
+  width: 110px;
+  height: 36px;
+}
+#antennaPol {
+  width: 145px;
+}
+.antennaLegend strong {
+  margin-right: auto;
+}
+.antennaLegend span {
+  font-weight: 500;
+  font-size: 13px;
+}
+.antennaLegend span:before {
+  content: '';
+  display: inline-block;
+  height: 8px;
+  width: 8px;
+  background: currentColor;
+  border-radius: 50%;
+  margin-right: 8px;
+}
+.antennaLegend span:nth-of-type(2),
+#antennaStatus {
+  color: var(--blue);
+}
+.antennaLegend span:last-of-type,
+#antennaWarnings {
+  color: var(--warn);
+}
+#antennaPlot {
+  height: clamp(140px, calc(92vh - 432px), 240px);
+  margin: 5px 0;
+  cursor: crosshair;
+}
+.antennaValues {
+  background: var(--bg);
+  padding: 14px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  user-select: text;
+  flex-wrap: wrap;
+}
+.antennaValues b {
+  color: var(--ink);
+  font-weight: 600;
+  padding-left: 5px;
+}
+#antennaWarnings {
+  font-size: 13px;
+  overflow-y: auto;
+  line-height: 20px;
+  max-height: 80px;
+}
+#antennaError {
+  color: var(--danger);
+  background: var(--error-panel);
+  border-radius: 7px;
+  padding: 12px 16px;
+}
+#antennaSave {
+  min-width: 132px;
+}
+@media (max-height: 760px) {
+  #antennaDialog {
+    width: min(798px, 94vw);
+  }
+  #antennaDialog section {
+    padding: 8px 20px 3px;
+  }
+  #antennaDialog .panel {
+    margin: 0 0 10px;
+  }
+  .antennaPeak {
+    padding-bottom: 9px;
+  }
+  .antennaOptions {
+    margin-block: 9px;
+  }
+  #antennaPlot {
+    height: clamp(122px, calc(92vh - 477px), 200px);
+  }
+  #antennaWarnings {
+    max-height: 40px;
+  }
+}
+
+header #export {
+  height: 32px;
+}
+header button:hover:enabled {
+  border-color: var(--line);
+}
+#status::before {
+  background: currentColor;
+}
+#settings label span,
+select {
+  background: var(--bg);
+  color: var(--text);
+}
+select option {
+  background: var(--panel);
+  color: var(--ink);
+}
+#settings label:has(input:disabled) {
+  color: var(--muted);
+}
+#patternBox h2 .segments {
+  margin-left: 8px;
+}
+#settings h2,
+#patternBox h2,
+#delayBox h2,
+.tabs {
+  gap: 8px;
+}
+#settings h2 button,
+#patternBox .segments {
+  flex-shrink: 0;
+}
+#settings .model-line {
+  min-height: 28px;
+}
+#settings button.link {
+  white-space: normal;
+}
+html:lang(en) .tabs {
+  gap: 12px;
+  padding-inline: 14px;
+}
+html:lang(en) .tabs > button,
+html:lang(en) .tabs small {
+  font-size: 12px;
+}
+html:lang(en) #patternBox .segments button {
+  flex: 0 0 auto;
+}
+html:lang(en) #settings label span {
+  width: 52%;
+  flex: 0 0 52%;
+}
+html:lang(en) #exports {
+  width: 270px;
+}
+html:lang(en) #geometry button {
+  font-size: 12px;
+}
+html:lang(en) .canvasTools .segments button {
+  flex: 0 0 auto;
+  padding: 0 12px;
+}
+html:lang(en) .verifyControls,
+html:lang(en) .antennaOptions {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+html:lang(en) .verifyControls label {
+  gap: 7px;
+}
+html:lang(en) #verifySummary {
+  flex-wrap: wrap;
+  gap: 9px;
+}
+html:lang(en) .antennaOptions label {
+  gap: 6px;
+}
+html:lang(en) #verifyRows td:last-child {
+  white-space: normal;
+}
+html:lang(en) .dialogActions {
+  flex-wrap: wrap;
+}
+html:lang(en) .dialogActions button {
+  padding-inline: 11px;
+}
+@media (max-width: 1140px) {
+  html:lang(en) header {
+    gap: 2px;
+    padding-inline: 10px;
+  }
+  html:lang(en) header button {
+    padding-inline: 6px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  html:lang(en) #name {
+    width: 15vw;
+  }
+  html:lang(en) .tabs {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  html:lang(en) #patternBox .segments button {
+    padding-inline: 8px;
+  }
+  html:lang(en) .canvasTools {
+    gap: 3px;
+  }
+  html:lang(en) .canvasTools .segments button {
+    font-size: 12px;
+    padding-inline: 8px;
   }
 }

@@ -5,9 +5,22 @@ const plots = (() => {
     cos = Math.cos,
     sin = Math.sin,
     $ = (id) => document.getElementById(id)
-  const teal = '#007e76',
-    text = '#587280',
-    ice = '#a7c3ce',
+  // Dark scene colors describe geometry and field magnitude. Plot furniture
+  // shares the surrounding panel palette, including after a system change.
+  let accent, text, grid, panel, ink, warning
+  function readPalette() {
+    const css = getComputedStyle(document.documentElement)
+    const token = name => css.getPropertyValue('--' + name).trim()
+    accent = token('blue')
+    text = token('muted')
+    grid = token('line')
+    panel = token('panel')
+    ink = token('ink')
+    warning = token('warn')
+  }
+  readPalette()
+  window.addEventListener('appearancechange', readPalette, true)
+  const ice = '#b1c1db',
     mint = '#6aebcf',
     amber = '#ffc979'
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x))
@@ -97,7 +110,7 @@ const plots = (() => {
       const rule = Math.pow(10, Math.floor(Math.log10(82 / scale)))
       const len = rule * (rule * 5 * scale <= 85 ? 5 : rule * 2 * scale <= 85 ? 2 : 1),
         step = len * scale * 0.4
-      ctx.fillStyle = '#102936'
+      ctx.fillStyle = '#101d32'
       ctx.fillRect(0, 0, w, h)
       for (let i = -Math.ceil(w / 2 / step); i <= Math.ceil(w / 2 / step); i++)
         path(
@@ -105,7 +118,7 @@ const plots = (() => {
             [x + i * step, 0],
             [x + i * step, h],
           ],
-          i % 5 ? '#193543' : '#203e4c',
+          i % 5 ? '#162842' : '#203555',
           0.8,
         )
       for (let i = -Math.ceil(h / step); i <= Math.ceil(h / step); i++)
@@ -114,7 +127,7 @@ const plots = (() => {
             [0, y + i * step],
             [w, y + i * step],
           ],
-          i % 5 ? '#193543' : '#203e4c',
+          i % 5 ? '#162842' : '#203555',
           0.8,
         )
       path(
@@ -122,7 +135,7 @@ const plots = (() => {
           [0, y],
           [w, y],
         ],
-        '#466573',
+        '#415779',
         1,
         null,
         [5, 5],
@@ -132,7 +145,7 @@ const plots = (() => {
           [x, 0],
           [x, h],
         ],
-        '#466573',
+        '#415779',
         1,
         null,
         [5, 5],
@@ -140,19 +153,19 @@ const plots = (() => {
       const aim = project.azimuth_deg * rad
       const r = scale * span(0)
       if (shape === 'ring' && pixels.length > 1) {
-        dot(x, y, r, null, '#45887d', 1.5)
-        dot(x, y, r / 2, null, '#2b4c5a')
-        for (const p of pixels) path([[x, y], p], '#3b6269', 1, null, [4, 5])
+        dot(x, y, r, null, '#527bc0', 1.5)
+        dot(x, y, r / 2, null, '#294362')
+        for (const p of pixels) path([[x, y], p], '#445f87', 1, null, [4, 5])
         if (r > 95 && pixels.length < 11) {
           const a = PI * 0.83
           const pos = (d) => [x + d * cos(a), y - d * sin(a)]
           path([pos(12), pos(r * 0.99)], '#a4bcc5')
           const [bx, by] = pos(r * 0.56)
-          ctx.fillStyle = '#102936'
+          ctx.fillStyle = '#101d32'
           ctx.fillRect(bx - 34, by - 11, 68, 22)
           label(bx, by, +(r / scale).toPrecision(4) + ' mm', ice, 12)
         }
-      } else if (shape === 'line') path(pixels, '#45887d', 1.6)
+      } else if (shape === 'line') path(pixels, '#527bc0', 1.6)
       // An arrow indicates the look direction. Parallel waves denote a distant source.
       ctx.save()
       ctx.translate(x, y)
@@ -220,9 +233,9 @@ const plots = (() => {
         if (drag?.i === i) [u, v] = drag.here
         const picked = i === selection || drag?.i === i
         if (picked) dot(u, v, size + 5, null, amber, 1.8)
-        dot(u, v, size, '#18484d', '#33746f', 1)
+        dot(u, v, size, '#1b3d66', '#4b73ac', 1)
         dot(u, v, size * 0.59, project.elements[i].weight ? mint : ice)
-        dot(u, v, size * 0.29, '#123940')
+        dot(u, v, size * 0.29, '#122944')
         dot(u, v, size * 0.12, '#b4faec')
         let dx = 0,
           dy = 0
@@ -298,7 +311,7 @@ const plots = (() => {
         path([...p, p[0]], 'rgba(7,66,76,.47)', 0.7, 'hsl(' + (211 - r * 49) + ' 72% ' + light + '%)')
       }
       for (const { axis, x, y } of labels) {
-        ctx.fillStyle = '#102936cf'
+        ctx.fillStyle = '#101d32cf'
         ctx.beginPath()
         ctx.arc(x, y, 10, 0, PI * 2)
         ctx.fill()
@@ -323,10 +336,10 @@ const plots = (() => {
         const [u, v] = point(clamp(1 + db / 40, 0, 1) * r, a * rad)
         return [x + u, y + v]
       }
-      for (let i = 1; i <= 4; i++) dot(x, y, (r * i) / 4, null, '#d9e4e8')
+      for (let i = 1; i <= 4; i++) dot(x, y, (r * i) / 4, null, grid)
       for (let a = 0; a < 360; a += 30) {
         const [u, v] = point(r + 18, a * rad)
-        path([[x, y], pos(0, a)], '#d9e4e8')
+        path([[x, y], pos(0, a)], grid)
         // Elevation is an actual single -90 to +90 degree meridian.
         if (!vertical || a <= 90 || a >= 270)
           label(x + u, y + v, (vertical && a >= 270 ? a - 360 : a) + '°', text, 11)
@@ -334,13 +347,13 @@ const plots = (() => {
       const data = vertical ? report.elevation_db : report.azimuth_db
       const pts = data.map((db, i) => pos(db, vertical ? i - 90 : i))
       if (!vertical) pts.push(pts[0])
-      path(pts, teal, 2, 'rgba(39,199,169,.25)')
+      path(pts, accent, 2, accent + '32')
       const a = vertical ? project.elevation_deg : project.azimuth_deg
       const target = pos(report.target_db, a)
-      path([[x, y], pos(0, a)], teal, 1, null, [4, 4])
-      dot(...target, 4.4, teal, '#fff', 1.6)
+      path([[x, y], pos(0, a)], accent, 1, null, [4, 4])
+      dot(...target, 4.4, accent, panel, 1.6)
       for (let i = 1; i <= 3; i++) label(x + 6, y - (i * r) / 4, '−' + (40 - i * 10), text, 10, 'left')
-      if (vertical) label(x - r * 0.55, y - 10, '俯仰', text, 11)
+      if (vertical) label(x - r * 0.55, y - 10, locale.tr('俯仰'), text, 11)
       polarGeom = { x, y, data }
     })
   }
@@ -361,7 +374,7 @@ const plots = (() => {
             [l, y],
             [r, y],
           ],
-          '#dce6ea',
+          grid,
         )
         label(l - 12, y, v + '°', text, 11, 'right')
       }
@@ -373,7 +386,7 @@ const plots = (() => {
         valid = 0
       const stroke = () => {
         if (pts.length === 1) dot(...pts[0], 3)
-        else path(pts, teal, 2.4)
+        else path(pts, accent, 2.4)
         pts = []
       }
       data.forEach((d, i) => {
@@ -390,16 +403,16 @@ const plots = (() => {
               [p[0], t],
               [p[0], b],
             ],
-            '#658694',
+            text,
             1,
             null,
             [3, 4],
           )
-          dot(...p, 5, teal, '#fff', 2)
+          dot(...p, 5, accent, panel, 2)
         }
       })
       stroke()
-      if (!valid) label(w / 2, h / 2, '当前范围没有半功率交点')
+      if (!valid) label(w / 2, h / 2, locale.tr('当前范围没有半功率交点'))
       scanGeom = { l, r, data }
     })
   }
@@ -488,7 +501,7 @@ const plots = (() => {
         const beam = el.id === 'sphereTab'
         p.hidden = beam
         s.hidden = !beam
-        $('hint').textContent = beam ? '拖动旋转视图' : '拖动阵元以调整'
+        write('hint', beam ? '拖动旋转视图' : '拖动阵元以调整')
         $('sphereTab').classList.toggle('on', beam)
         $('planTab').classList.toggle('on', !beam)
         fit()
@@ -507,9 +520,9 @@ const plots = (() => {
       let deg = Math.round(angle([u - x, v - y])) % 360
       if (vertical && deg > 180) deg -= 360
       const db = data[vertical ? deg + 90 : deg]
-      $('probe').textContent = db == null ? '俯仰范围 −90° … 90°' : deg + '°　' + db.toFixed(2) + ' dB'
+      write('probe', db == null ? '俯仰范围 −90° … 90°' : deg + '°　' + db.toFixed(2) + ' dB')
     }
-    polarEl.onpointerleave = () => ($('probe').textContent = '归一化响应　0 … −40 dB')
+    polarEl.onpointerleave = () => write('probe', '归一化响应　0 … −40 dB')
     const scan = $('sweep')
     function choose(e) {
       if (!scanGeom) return
@@ -518,10 +531,12 @@ const plots = (() => {
         data[
           clamp(Math.round(((mouse(e, scan)[0] - l) / (r - l)) * (data.length - 1)), 0, data.length - 1)
         ]
-      $('sweepLabel').textContent =
+      write(
+        'sweepLabel',
         +d.frequency_hz.toFixed(2) +
-        ' Hz　' +
-        (d.beamwidth_deg == null ? '无交点' : d.beamwidth_deg.toFixed(1) + '°')
+          ' Hz　' +
+          (d.beamwidth_deg == null ? '无交点' : d.beamwidth_deg.toFixed(1) + '°'),
+      )
       return d
     }
     scan.onpointermove = choose
@@ -529,7 +544,7 @@ const plots = (() => {
       const d = choose(e)
       if (d) callbacks.freq(d.frequency_hz)
     }
-    scan.onpointerleave = () => ($('sweepLabel').textContent = '半功率波束宽度（°）')
+    scan.onpointerleave = () => write('sweepLabel', '半功率波束宽度（°）')
     const resize = new ResizeObserver(redraw)
     ;[p, s, scan, polarEl].forEach((el) => resize.observe(el))
   }
@@ -547,14 +562,14 @@ const plots = (() => {
             [x(a), y(0)],
             [x(a), y(-range)],
           ],
-          '#dfe7eb',
+          grid,
         )
         path(
           [
             [x(0), y(level)],
             [x(360), y(level)],
           ],
-          '#dfe7eb',
+          grid,
         )
         label(39, y(level), String(level), text, 12, 'right')
         label(x(a), h - 12, a + '°')
@@ -562,7 +577,7 @@ const plots = (() => {
       // Repeat zero at the right edge, preserving the circular 359° → 0° sample.
       path(
         [...db, db[0]].map((v, i) => [x(i), y(v)]),
-        teal,
+        accent,
         2,
       )
       const labels = []
@@ -570,8 +585,8 @@ const plots = (() => {
         const angle = peak.azimuth_deg
         const px = x(angle),
           py = y(peak.level_db)
-        const color = peak === selected ? '#b2651e' : teal
-        dot(px, py, peak === selected ? 5 : 4, color, 'white')
+        const color = peak === selected ? warning : accent
+        dot(px, py, peak === selected ? 5 : 4, color, panel)
         const left = px > w - 68
         const lx = px + (left ? -29 : 29),
           ly = py + (py > h - 54 ? -12 : 12)
@@ -582,5 +597,45 @@ const plots = (() => {
       }
     })
   }
-  return { render, init, redraw, highlight, fit, spectrum }
+  function antenna(slice, selected) {
+    draw('antennaPlot', ({ path, dot, label, w, h }) => {
+      const series = [
+        ['realized_gain_dbi', ink, 3.5],
+        ['co_dbi', accent, 2.4],
+        ['cross_dbi', warning, 1.9],
+      ]
+      let low = Infinity, high = -Infinity
+      for (const p of slice) {
+        for (const [key] of series) {
+          if (p[key] == null) continue
+          low = Math.min(low, p[key])
+          high = Math.max(high, p[key])
+        }
+      }
+      if (!Number.isFinite(low)) {
+        label(w / 2, h / 2, locale.tr('此截面均为零场，增益未定义。'))
+        return
+      }
+      const max = Math.ceil(high)
+      const step = Math.max(1, Math.ceil((max - low) / 4))
+      const x = (angle) => 51 + angle * (w - 77) / 360
+      const y = (dB) => 15 + ((max - dB) / (4 * step)) * (h - 45)
+      for (let i = 0; i <= 4; i++) {
+        const px = x(i * 90), level = max - i * step
+        path([[px, 15], [px, h - 30]], grid)
+        path([[51, y(level)], [w - 26, y(level)]], grid)
+        label(42, y(level), String(level), text, 12, 'right')
+        label(px, h - 12, i * 90 + '°')
+      }
+      const marker = x(selected.azimuth_deg)
+      path([[marker, 15], [marker, h - 30]], accent)
+      // Only sampled directions are known. Never join gaps or convert null to 0 dBi.
+      for (const [key, color, radius] of series) {
+        for (const point of slice) {
+          if (point[key] != null) dot(x(point.azimuth_deg), y(point[key]), radius, color)
+        }
+      }
+    })
+  }
+  return { render, init, redraw, highlight, fit, spectrum, antenna }
 })()

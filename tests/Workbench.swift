@@ -4,6 +4,10 @@ import WebKit
 
 @MainActor var workbenchRecording: URL?
 @MainActor var workbenchBeam: URL?
+@MainActor var workbenchVerification: [URL]?
+@MainActor var workbenchVerificationOutput: URL?
+@MainActor var workbenchAntenna: URL?
+@MainActor var workbenchAntennaOutput: URL?
 
 // Six synchronous microphones. Calibrate with a source overhead and a quieter
 // second channel. For horizontal localization use a plane wave from 37 degrees.
@@ -31,13 +35,127 @@ private func recordingWAV(horizontal: Bool = false) -> Data {
     return wav
 }
 
+// Run in two fresh app processes. Only the isolated defaults suite is shared.
+@MainActor
+private func verifyAppearance(_ web: WKWebView) async throws {
+    let seed = ProcessInfo.processInfo.environment["CRAFT_APPEARANCE_SEED"] == "1"
+    let dark = WorkbenchAppearance(theme: .dark, language: .en)
+    let expected = seed ? WorkbenchAppearance() : dark
+    let helper = """
+        const get = id => document.getElementById(id);
+        const choice = (key, value) => document.querySelector('[data-appearance-'+key+'="'+value+'"]');
+        const check = (theme, lang) => {
+            const root = document.documentElement;
+            const resolved = theme === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : theme;
+            if (root.dataset.theme !== resolved || root.lang !== (lang === 'en' ? 'en' : 'zh-CN') ||
+                window.craftPreferences.theme !== theme || window.craftPreferences.language !== lang ||
+                choice('language', lang).getAttribute('aria-pressed') !== 'true' ||
+                choice('theme', theme).getAttribute('aria-pressed') !== 'true') {
+                throw Error('Expected '+theme+'/'+lang+', got '+JSON.stringify(window.craftPreferences)+' '+root.dataset.theme+' '+root.lang);
+            }
+        };
+        const wait = async test => {
+            for (let i=0; i<600; ++i) {
+                if (test()) return;
+                await new Promise(ok => setTimeout(ok, 25));
+            }
+            throw Error('Appearance setup timed out');
+        };
+    """
+    func run(_ code: String) async throws {
+        _ = try await web.callAsyncJavaScript(helper + code, arguments: [:], in: nil, contentWorld: .page)
+    }
+    func menu() -> NSMenuItem? {
+        NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," }
+    }
+    try await run("""
+        await wait(() => !!window.openCraftAppearance && document.body.dataset.state === 'ready');
+        check('\(expected.theme.rawValue)', '\(expected.language.rawValue)');
+    """)
+    guard WorkbenchAppearance.current == expected,
+          NSApp.appearance?.name == (seed ? nil : .darkAqua),
+          let item = menu(), item.title == expected.label("外观与语言…", "Appearance & Language…"),
+          item.keyEquivalentModifierMask == .command, let action = item.action,
+          NSApp.sendAction(action, to: item.target, from: item) else { throw HostError("Startup or Cmd+, failed") }
+    try await run("""
+        await wait(() => get('appearanceDialog').open);
+        if (window.craftPreferences.theme === 'system') {
+            choice('theme', 'dark').click();
+            choice('language', 'en').click();
+        }
+        check('dark', 'en');
+        if (get('appearanceTitle').textContent !== 'Appearance & Language') throw Error('English dialog');
+        const fresh = document.querySelector('[data-command="new"]');
+        if (!fresh.textContent.includes('New')) throw Error('English command');
+        window.webkit.messageHandlers.arraycraft.postMessage({action: 'appearance', text: '{"theme":"invalid","language":"zh"}'});
+    """)
+    guard WorkbenchAppearance.current == dark, NSApp.appearance?.name == .darkAqua,
+          menu()?.title == "Appearance & Language…",
+          NSApp.mainMenu?.item(withTitle: "File") != nil, web.window?.isDocumentEdited == false else {
+        throw HostError("Dark appearance or English menu failed")
+    }
+    do {
+        _ = try readText(Bundle.main.bundleURL)
+        throw HostError("Accepted a directory as a project")
+    } catch let error as HostError where error.errorDescription == "Open a regular file." {}
+    // The temporary app includes a recording stub, never the release updater.
+    if let marker = ProcessInfo.processInfo.environment["CRAFT_TEST_UPDATER"] {
+        guard let update = NSApp.mainMenu?.items.first?.submenu?.item(at: 1),
+              update.title == "Check for Updates…", let action = update.action,
+              NSApp.sendAction(action, to: update.target, from: update) else {
+            throw HostError("Missing updater menu action")
+        }
+        let request = "--product arraycraft dark en\n"
+        for _ in 0..<100 {
+            if (try? String(contentsOfFile: marker, encoding: .utf8)) == request { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        guard try String(contentsOfFile: marker, encoding: .utf8) == request else {
+            throw HostError("Updater did not inherit workbench preferences")
+        }
+        try FileManager.default.removeItem(atPath: marker)
+    }
+    if seed {
+        if ProcessInfo.processInfo.environment["ARRAYCRAFT_APPEARANCE_SCREENSHOT"] != nil {
+            // Let scheduled canvas repaints reach the capture surface.
+            try await Task.sleep(nanoseconds: 500_000_000)
+            try await snapshot(web, "ARRAYCRAFT_APPEARANCE_SCREENSHOT")
+        }
+        exit(WorkbenchAppearance.defaults.synchronize() ? 0 : 1)
+    }
+    try await run("""
+        get('appearanceClose').click();
+        get('appearanceOpen').click();
+        if (!get('appearanceDialog').open) throw Error('Toolbar');
+        choice('theme', 'light').click();
+        choice('language', 'zh').click();
+        check('light', 'zh');
+        if (!document.querySelector('[data-command="new"]').textContent.includes('新建')) throw Error('Chinese command');
+    """)
+    guard NSApp.appearance?.name == .aqua, menu()?.title == "外观与语言…" else {
+        throw HostError("Light appearance or Chinese menu failed")
+    }
+    try await run("""
+        choice('theme', 'system').click();
+        await wait(() => document.documentElement.dataset.theme === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+        check('system', 'zh');
+        get('appearanceClose').click();
+    """)
+    guard WorkbenchAppearance.current == WorkbenchAppearance(), NSApp.appearance == nil,
+          NSApp.mainMenu?.item(withTitle: "文件") != nil, web.window?.isDocumentEdited == false else {
+        throw HostError("System appearance failed")
+    }
+    print("Desktop · native menu, themes, languages and relaunch passed")
+}
+
 @MainActor
 func verifyWorkbench(_ web: WKWebView) {
     let update = NSApp.mainMenu?.items.first?.submenu?.item(at: 1)
-    precondition(update?.title == "检查更新…" && update?.target is Desktop)
+    precondition(update?.title == tr("检查更新…", "Check for Updates…") && update?.target is Desktop)
     precondition(update?.action == NSSelectorFromString("checkUpdates"))
     Task { @MainActor in
         do {
+            try await verifyAppearance(web)
             try await Task.detached { try verifySolver() }.value
             let helper = """
                 const get = id => document.getElementById(id);
@@ -99,6 +217,60 @@ func verifyWorkbench(_ web: WKWebView) {
             """
             _ = try await web.callAsyncJavaScript(calibrate, arguments: [:], in: nil, contentWorld: .page)
             try await snapshot(web, "ARRAYCRAFT_CALIBRATION_SCREENSHOT")
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            let trial = root.appendingPathComponent("Verify-37.wav")
+            let verification = root.appendingPathComponent("Verification.json")
+            try recordingWAV(horizontal: true).write(to: trial)
+            workbenchVerification = [wav]
+            let duplicate = helper + """
+                get('calVerify').click();
+                get('verifyChoose').click();
+                await until(() => !get('verifyError').hidden, 'reject reused calibration');
+                if (!get('verifyError').textContent.includes('重复')) throw Error('wrong rejection');
+            """
+            _ = try await web.callAsyncJavaScript(duplicate, arguments: [:], in: nil, contentWorld: .page)
+            workbenchVerification = [trial]
+            workbenchVerificationOutput = verification
+            let check = helper + """
+                get('verifyChoose').click();
+                await until(() => get('verifyRows').rows.length===1, 'select independent WAV');
+                const angle = get('verifyRows').querySelector('input');
+                angle.value='37';
+                angle.dispatchEvent(new Event('input'));
+                get('verifyLimit').value='5';
+                get('verifySource').value='synthetic';
+                if (!get('verifyRun').disabled) throw Error('unchecked channels');
+                get('verifyConfirmed').click();
+                get('verifyRun').click();
+                await until(() => !get('verifySummary').hidden || !get('verifyError').hidden, 'verify');
+                if (!get('verifyError').hidden) throw Error(get('verifyError').textContent);
+                if (!get('verifyRows').textContent.includes('37°')) throw Error('unexpected bearing');
+                get('verifySave').click();
+                await until(() => get('verifyStatus').textContent.includes('已导出'), 'export verification');
+                await pause(120);
+            """
+            _ = try await web.callAsyncJavaScript(check, arguments: [:], in: nil, contentWorld: .page)
+            try await snapshot(web, "ARRAYCRAFT_VERIFICATION_SCREENSHOT")
+            let report = try JSONSerialization.jsonObject(with: Data(contentsOf: verification)) as? [String: Any]
+            guard report?["format"] as? String == "arraycraft.verification/1",
+                  report?["source"] as? String == "synthetic",
+                  report?["status"] as? String == "pass" else { throw HostError("复验导出内容不符") }
+            try Data("altered".utf8).write(to: trial)
+            workbenchVerificationOutput = root.appendingPathComponent("Stale.json")
+            let modified = helper + """
+                get('verifySave').click();
+                await until(() => !get('verifyError').hidden, 'reject stale WAV');
+                if (!get('verifyError').textContent.includes('已更改') || !get('verifySummary').hidden)
+                    throw Error('stale verification');
+                get('verifyDialog').querySelector('.close').click();
+                if (!get('calConfirmed').checked || get('calApply').disabled) throw Error('lost preview');
+                return 'Desktop · calibration verification, report and recording identity passed';
+            """
+            print(try await web.callAsyncJavaScript(modified, arguments: [:], in: nil, contentWorld: .page) ?? "-")
+            try FileManager.default.removeItem(at: root)
+            workbenchVerification = nil
+            workbenchVerificationOutput = nil
             let calibrated = helper + """
                 get('calApply').click();
                 await until(() => ready() && !get('audioDialog').open, 'apply calibration');
@@ -109,6 +281,54 @@ func verifyWorkbench(_ web: WKWebView) {
                 return 'Desktop · calibration preview, confirmation and undo passed';
             """
             print(try await web.callAsyncJavaScript(calibrated, arguments: [:], in: nil, contentWorld: .page) ?? "-")
+            let antennaRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: antennaRoot, withIntermediateDirectories: false)
+            let port = antennaRoot.appendingPathComponent("Patch.json")
+            let destination = antennaRoot.appendingPathComponent("Antenna.json")
+            let field = """
+                  {"kind":"radiation","phase_center_mm":[0,0,0],"fields":[
+                   {"hz":8000000000,"azimuth_deg":225,"elevation_deg":90,"e_theta_v_m":[1,0],"e_phi_v_m":[0,0.5]},
+                   {"hz":8000000000,"azimuth_deg":0,"elevation_deg":0,"e_theta_v_m":[0,0],"e_phi_v_m":[0,0.1]}]}
+                """
+            try Data(field.utf8).write(to: port)
+            workbenchAntenna = port
+            workbenchAntennaOutput = destination
+            let antenna = helper + """
+                get('antenna').click();
+                get('antennaChoose').click();
+                await until(() => !get('antennaReview').hidden || !get('antennaError').hidden, 'antenna');
+                if (!get('antennaError').hidden) throw Error(get('antennaError').textContent);
+                if (get('antennaDirection').textContent.includes('225°') ||
+                    !get('antennaDirection').textContent.includes('极点无方位'))
+                    throw Error('misleading polar azimuth');
+                const initial = get('antennaCo').textContent;
+                get('antennaPol').value='phi';
+                get('antennaPol').dispatchEvent(new Event('change'));
+                if (!get('antennaSave').disabled) throw Error('stale polarization');
+                await until(() => !get('antennaReview').hidden, 'polarization');
+                if (get('antennaCross').textContent!==initial) throw Error('polarization mismatch');
+                await until(() => drawn('antennaPlot'), 'antenna samples');
+                get('antennaSave').click();
+                await until(() => get('antennaStatus').textContent.includes('已导出'), 'antenna export');
+                await pause(120);
+            """
+            _ = try await web.callAsyncJavaScript(antenna, arguments: [:], in: nil, contentWorld: .page)
+            try await snapshot(web, "ARRAYCRAFT_ANTENNA_SCREENSHOT")
+            let rf = try JSONSerialization.jsonObject(with: Data(contentsOf: destination)) as? [String: Any]
+            guard rf?["co_polarization"] as? String == "phi" else { throw HostError("天线报告极化不符") }
+            try Data("changed".utf8).write(to: port)
+            let changed = helper + """
+                get('antennaSave').click();
+                await until(() => !get('antennaError').hidden, 'stale antenna');
+                if (!get('antennaError').textContent.includes('已更改')) throw Error('accepted altered file');
+                get('antennaDialog').querySelector('.close').click();
+                if (!get('changed').hidden) throw Error('antenna changed audio project');
+                return 'Desktop · antenna import, polarization, report and file identity passed';
+            """
+            print(try await web.callAsyncJavaScript(changed, arguments: [:], in: nil, contentWorld: .page) ?? "-")
+            workbenchAntenna = nil
+            workbenchAntennaOutput = nil
+            try FileManager.default.removeItem(at: antennaRoot)
             let stamp = try RecordingStamp(wav)
             try Data("altered".utf8).write(to: wav)
             do {
@@ -279,6 +499,13 @@ private func verifySolver() throws {
     let marker = Data("recording".utf8)
     try marker.write(to: audio)
     try marker.write(to: export)
+    let calibrationStamp = try RecordingStamp(audio)
+    for files in [[], Array(repeating: export, count: 33)] {
+        do {
+            _ = try VerificationBatch(id: 1, urls: files, calibration: calibrationStamp)
+            throw HostError("未拒绝无效复验录音数量。")
+        } catch let error as HostError where error.localizedDescription.contains("1 至 32") {}
+    }
     for action in ["beamform", "mvdr-beam"] {
         for output in [audio, export] {
             do {

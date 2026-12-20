@@ -1,19 +1,21 @@
 # ArrayCraft
 
-用一套阵列数学引擎做几何设计、方向图分析和麦克风录音验证。桌面工作台和命令行共用 Rust 计算代码。工程、音频与结果均保留在本地。
+设计阵列几何，用录音检验麦克风定位，或用复电场分析天线波束与极化。桌面工作台和命令行共用 Rust 计算代码。工程、音频与结果均保留在本地。
+
+点击工具栏导出按钮左侧的调节图标，或按 `⌘,` 打开[外观与语言](docs/design/README.md#09-外观与语言)。浅色、深色、跟随系统和简体中文、English 均可即时切换。偏好按应用保存在本机，不写入工程，也不会触发重新计算。
 
 ## 当前进展与后续计划
 
-**0.3.0 · 内测**（2026-12-18）。按[套件规划](https://github.com/xingxingRealzyx/pcbcraft-site#套件进展与发布计划)估计，面向正式版的功能完成度约 **50%**。
+**0.4.0 · 内测**（2026-12-19）。新增独立录音复验和天线阵列复远场分析。[套件规划](https://github.com/xingxingRealzyx/pcbcraft-site#套件进展与发布计划)单独记录已发布版本。
 
 | 用途 | 当前能力与边界 |
 | --- | --- |
 | 通用阵列 | [数学引擎](docs/math.md)支持线阵、圆阵、面阵和任意三维坐标。最多 256 个阵元可做方向图分析，支持近场聚焦和远场转向。 |
-| 麦克风阵列 | 支持 [PCB 声孔映射](docs/pcb.md)、[通道校准](docs/calibration.md)、[MVDR 和 MUSIC](docs/spatial.md)。单声源录音定位支持 2–32 个同步声道。现有[录音回归](docs/microphone.md)使用合成数据，实物误差仍待测量。 |
-| 天线及其他阵列 | 可用标量阵因子比较阵列几何。尚未接入 EMCraft 的复数方向图、电磁极化或阵元互耦，扬声器和超声波阵列也缺少专用工作流。 |
+| 麦克风阵列 | 支持 [PCB 声孔映射](docs/pcb.md)、[通道校准](docs/calibration.md)、[MVDR 和 MUSIC](docs/spatial.md)。单声源录音定位支持 2–32 个同步声道。支持[多方位校准复验与接线诊断](docs/verification.md)，已用[公开线阵实录](docs/measured.md)检查镜像歧义。自制板仍待测量。 |
+| 天线及其他阵列 | 可导入 EMCraft 的单端口复场或自定义[天线阵列请求](docs/antenna.md)，按安装位置、旋转和复激励计算共极化、交叉极化与实现增益。支持外部无源传输矩阵。 |
 
 - **P2 验证实物。** 跟进公共库中 [MP34DT06JTR 候选器件](https://github.com/xingxingRealzyx/pcbcraft-library/tree/main/sources/STMicroelectronics/MP34DT06JTR/r1)的复核。正式发布后，用真实多麦板验证声孔与声道映射，并用已知方位录音比较校准前后的定位误差。
-- **P3 扩展阵列类型。** 先与 EMCraft 联合验证天线阵列方向图，再扩展扬声器、超声波等应用的阵元模型和验证样例。
+- **P3 扩展阵列类型。** 继续验证 EMCraft 多端口嵌入方向图、全波互耦与暗室数据，再扩展扬声器和超声波的阵元模型。
 - **P4 验证分发流程。** 检查桌面端和 CLI 的安装、离线示例、升级回退及跨平台一致性。
 
 ## 快速试用
@@ -33,7 +35,11 @@ open dist/ArrayCraft.app
 
 使用独立测量的已知方向和宽带录音，可在「录音验证」中[校准通道增益与延时](docs/calibration.md)。运行 `python3 tests/calibration_demo.py --demo` 可生成两段带有相同硬件偏差的六麦合成录音，以及校准前后的工程和报告。
 
-0.3.0 加入[多源方位谱与 MVDR 音频导出](docs/spatial.md)。打开 `dist/Spatial-6Mic-Demo/Array.arraycraft`，在「录音验证」里选同目录的 `Mixture.wav`，点「多源方位谱」。用 MVDR / Capon 和 MUSIC 分别计算，源数均填 2。两种方法在该合成录音中都能找到 37° 和 121°。选中其中一个方位就能导出该方向的单声道 WAV。
+在校准预览里点击「校准复验」，一次比较 1–32 段独立录音的定位误差，核对接线后再决定是否应用修正。使用 `python3 tests/verify_demo.py --demo` 生成[四方位练习](docs/verification.md)。
+
+点击工具栏「天线阵列」导入 [两端口示例](examples/antenna-two-port.json)，可切换主极化、选取截面、查看采样点和导出完整 JSON。也可用 [EMCraft 8 GHz 贴片联测](docs/antenna.md)生成完整的球面采样。
+
+[多源方位谱与 MVDR 音频导出](docs/spatial.md)支持双源演示。打开 `dist/Spatial-6Mic-Demo/Array.arraycraft`，在「录音验证」里选同目录的 `Mixture.wav`，点「多源方位谱」。用 MVDR / Capon 和 MUSIC 分别计算，源数均填 2。两种方法在该合成录音中都能找到 37° 和 121°。选中其中一个方位就能导出该方向的单声道 WAV。
 
 ## 同一孔径下的取舍
 
@@ -67,15 +73,17 @@ printf '%s\n' '{"kind":"grid","rows":2,"cols":3,"spacing_mm":15}' | "$bin" geome
 - `geometry` 返回可直接填入工程 elements 的阵元数组，支持线阵、圆阵、面阵与任意三维坐标。数学引擎最多分析 256 个阵元。
 - `analyze` 生成水平和俯仰截面、球面采样、49 点扫频、通道系数和风险提示。报告包含软件版本和规范化工程的 SHA-256。桌面端还能导出阵元与方向图 CSV。
 - `calibrate` 按已知方向生成通道校准预览和新工程，详见[校准方法与适用边界](docs/calibration.md)。
+- `verify` 复用校准流程，按输入顺序复验独立 WAV，输出角度、误差统计、歧义和可疑声道。
+- `antenna` 对阵列请求或单频 radiation 数据计算复场、极化与实现增益。
 - `spectrum` 输出 360 个水平角度的相对谱值和候选峰。远场工程可直接用 `mvdr-beam` 离线合成工程目标的音频，两者都使用通道校准参数。
 - `locate` 对 2 至 32 个同步声道估计单一水平远场声源方位，输出候选方向和歧义提示。`inspect-audio` 检查录音并尝试定位。即使无法估计水平方位，也可通过 `beamform` 或桌面的「导出波束音频」按工程目标合成单声道音频。`header` 输出可编译的 C/C++ 参考实现。
-- 计算模型为均匀介质中的相干标量波，支持近场球面聚焦和远场真延时。尚未包含房间反射、外壳绕射、阵元互耦和电磁极化。天线全波计算交由 EMCraft。当前录音测试为合成数据，实物开发仍需通道校准和环境测量。
+- 通用方向图使用均匀介质中的相干标量波，支持近场球面聚焦和远场真延时。未模拟房间反射及外壳绕射。天线分析单独叠加采样复电场，尚未求解阵元间的全波互耦。
 
 详见[阵列数学与验证范围](docs/math.md)、[麦克风录音和固件说明](docs/microphone.md)。
 
 ## 从 PCB 导入声孔
 
-绑定麦克风型号后，在「阵元模型 → 从 PCB 导入」选择 PCBCraft 导出的贴装 JSON。按 WAV 实际顺序排列位号并确认，工作台会同时变换顶底面的声孔和声轴。CLI 使用 `arraycraft pcb`，详见[操作步骤、坐标约定和无头示例](docs/pcb.md)。
+绑定麦克风型号后，在「阵元模型 → 从 PCB 导入」选择 PCBCraft 导出的贴装 JSON。按 WAV 实际顺序排列位号并确认，工作台会同时变换顶底面的声孔和声轴。CLI 使用 `arraycraft pcb`，详见[操作步骤、坐标约定和无头示例](docs/pcb.md)。复用通道校正前，可用 `pcb-check` [核对当前板图、型号和采集顺序](docs/pcb.md#复核当前板图与采集配置)，录音和固件命令可用 `--check-pcb` 同步检查。
 
 ## 公共库
 
@@ -101,6 +109,8 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 cargo build --locked --release
 python3 tests/recordings.py
+python3 tests/calibration_demo.py
+python3 tests/verify_demo.py
 python3 tests/spatial_demo.py
 tests/macos.sh
 ```
@@ -114,7 +124,12 @@ macOS 测试还会验证通道校准、波束导出、PCB 映射和多源方位�
 ```sh
 npm install --prefix target/browser-tests playwright@1.56.0
 target/browser-tests/node_modules/.bin/playwright install chromium
-NODE_PATH="$PWD/target/browser-tests/node_modules" node tests/ui.cjs
+export NODE_PATH="$PWD/target/browser-tests/node_modules"
+node tests/appearance.cjs
+node tests/ui.cjs
+ARRAYCRAFT_TEST_THEME=dark ARRAYCRAFT_TEST_TRANSLATIONS=1 node tests/ui.cjs
 ```
 
 若已生成双源示例，设置环境变量 `ARRAYCRAFT_SPATIAL_DEMO="$PWD/dist/Spatial-6Mic-Demo"` 可额外核对两种方位谱的峰值，并逐字节比对界面和命令行导出的 WAV。
+
+设置 `ARRAYCRAFT_VERIFICATION_DEMO="$PWD/dist/Verification-6Mic-Demo"` 可逐字段比较工作台与命令行的六麦复验结果。设置 `ARRAYCRAFT_ANTENNA_DEMO="$PWD/dist/EMCraft-8GHz-Demo"` 可核对 2664 点阵列报告和极点显示。可选的[实录回归](docs/measured.md)需要单独下载作者数据。

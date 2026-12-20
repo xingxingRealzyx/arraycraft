@@ -3,6 +3,7 @@ mod beam;
 mod calibration;
 mod spatial;
 mod srp;
+mod verification;
 
 use crate::{Project, validate};
 use hound::{SampleFormat, WavReader};
@@ -14,6 +15,7 @@ pub use calibration::{CalibrationReport, ChannelCorrection, calibrate};
 pub use spatial::{
     DEFAULT_LOADING, MvdrReport, Peak, SpectrumMethod, SpectrumReport, mvdr_beam, spectrum,
 };
+pub use verification::{Source, Verdict, VerificationReport, VerificationRequest, verify};
 
 #[derive(Debug, Serialize)]
 pub struct MicReport {

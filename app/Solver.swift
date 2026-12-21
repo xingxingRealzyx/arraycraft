@@ -39,6 +39,66 @@ struct CalibrationRequest: Decodable {
 struct VerificationRequest: Decodable {
     let id: Int
     let batch, report: Int?
+    let role: PCBInput?
+    let checks: [Int]?
+}
+
+enum PCBInput: String, CaseIterable, Decodable {
+    case placement, microphone, capture
+
+    var label: String {
+        switch self {
+        case .placement: return tr("阵列贴装", "PCB placements")
+        case .microphone: return tr("麦克风模型", "Microphone model")
+        case .capture: return tr("采集配置", "Capture settings")
+        }
+    }
+
+    var format: String {
+        switch self {
+        case .placement: return "pcbcraft.array-placements/1"
+        case .microphone: return "craft.microphone/1"
+        case .capture: return "arraycraft.capture/1"
+        }
+    }
+}
+
+// Picker-owned, bounded snapshots. The renderer only gets a name and a token.
+// The solver sees the exact selected bytes, even if a path is replaced mid-run.
+struct VerificationFile {
+    let id: Int
+    let role: PCBInput
+    private let url: URL
+    private let stamp: RecordingStamp
+    private let bytes: Data
+
+    init(id: Int, role: PCBInput, url: URL) throws {
+        struct Header: Decodable { let format: String }
+        self.id = id
+        self.role = role
+        self.url = url
+        stamp = try RecordingStamp(url)
+        bytes = try readData(url, limit: 4 << 20)
+        guard (try? JSONDecoder().decode(Header.self, from: bytes))?.format == role.format else {
+            throw HostError(tr("请为\(role.label)选择 \(role.format) 格式的 JSON。",
+                               "Choose a \(role.format) JSON file for \(role.label)."))
+        }
+        try verify()
+    }
+
+    func verify() throws {
+        guard (try? RecordingStamp(url)) == stamp, (try? readData(url, limit: 4 << 20)) == bytes else {
+            throw HostError(tr("\(role.label)已更改或无法读取，请重新选择文件。",
+                               "\(role.label) changed or could not be read. Select the file again."))
+        }
+    }
+
+    func stage(in dir: URL) throws -> String {
+        try verify()
+        let file = dir.appendingPathComponent(role.rawValue + ".json")
+        try bytes.write(to: file, options: .withoutOverwriting)
+        return file.path
+    }
 }
 
 // Only the native picker can supply paths. The solver additionally rejects
@@ -88,7 +148,7 @@ struct HostError: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
-func readText(_ url: URL, limit: Int = 4 << 20) throws -> String {
+private func readData(_ url: URL, limit: Int) throws -> Data {
     guard (try url.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else {
         throw HostError(tr("请打开普通文件。", "Open a regular file."))
     }
@@ -96,6 +156,11 @@ func readText(_ url: URL, limit: Int = 4 << 20) throws -> String {
     defer { try? file.close() }
     let data = try file.read(upToCount: limit + 1) ?? Data()
     guard data.count <= limit else { throw HostError(tr("文件超出大小限制。", "The file exceeds the size limit.")) }
+    return data
+}
+
+func readText(_ url: URL, limit: Int = 4 << 20) throws -> String {
+    let data = try readData(url, limit: limit)
     guard let s = String(data: data, encoding: .utf8) else { throw HostError(tr("需要 UTF-8 文件。", "A UTF-8 file is required.")) }
     return s
 }
@@ -110,6 +175,7 @@ struct Solver {
     var spatial: SpatialRequest? = nil
     var recordingStamp: RecordingStamp? = nil
     var verification: VerificationBatch? = nil
+    var checks: [VerificationFile]? = nil
 
     func run(stop: DispatchSemaphore) throws -> String {
         guard text.utf8.count <= 4 << 20 else { throw HostError(tr("输入超出 4 MiB。", "The input exceeds 4 MiB.")) }
@@ -131,7 +197,15 @@ struct Solver {
         case "verify":
             guard let audio, let verification else { throw HostError(tr("请重选校准和复验 WAV。", "Select the calibration and verification WAV files again.")) }
             try verification.verify()
-            process.arguments = [action, "-", audio.path] + verification.urls.map(\.path)
+            var args = [action, "-", audio.path] + verification.urls.map(\.path)
+            if let checks {
+                guard checks.map(\.role) == PCBInput.allCases else {
+                    throw HostError(tr("请重新选择三份 PCB 核对文件。", "Select all three PCB check files again."))
+                }
+                args.append("--check-pcb")
+                args += try checks.map { try $0.stage(in: temp) }
+            }
+            process.arguments = args
         case "locate", "inspect-audio", "beamform", "calibrate", "spectrum", "mvdr-beam":
             guard let audio, try audio.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
                 else { throw HostError(tr("请重新选择 WAV 录音。", "Select the WAV recording again.")) }
@@ -214,6 +288,7 @@ struct Solver {
         guard !report.isEmpty else { throw HostError(tr("求解器未返回结果。", "The solver returned no results.")) }
         if let recordingStamp, let audio { try recordingStamp.verify(audio) }
         try verification?.verify()
+        try checks?.forEach { try $0.verify() }
         if (action == "beamform" || action == "mvdr-beam"), let output {
             // The CLI writes only to a private directory. Never replace an existing WAV.
             try files.copyItem(at: wave, to: output)

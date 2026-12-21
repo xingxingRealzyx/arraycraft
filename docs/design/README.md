@@ -26,6 +26,8 @@
 
 第 04 页的[校准复验补充稿](../ui-ux/ArrayCraft-Verification.figcraft)覆盖预览入口、独立录音批选、声道核对、逐项方向与误差、限值判定、歧义、过期、导出和紧凑窗口。[九种状态预览](../ui-ux/ArrayCraft-Verification.png)。复验使用预览中的修正值，选择「返回通道校准」后再确认是否应用。
 
+第 04 页的[当前 PCB 核对补充稿](../ui-ux/ArrayCraft-PCB-Verification.figcraft)覆盖贴装、模型与采集文件的选择、部分选择、匹配、错接、导出前变更、跳过核对、无 PCB 工程和中英文紧凑窗口。[八种状态预览](../ui-ux/ArrayCraft-PCB-Verification.png) · [报告与核对范围](../verification.md#核对当前-pcb)。
+
 第 04 页的[多源方位谱补充稿](../ui-ux/ArrayCraft-Spatial.figcraft)覆盖录音入口、MVDR 和 MUSIC 的输入与计算、选峰、导出、异常和紧凑窗口。[预览图](../ui-ux/ArrayCraft-Spatial.png) · [双源演示与命令行](../spatial.md)。
 
 第 08 页的[天线阵列设计稿](../ui-ux/ArrayCraft-Antenna.figcraft)覆盖独立入口、阵列与单频辐射导入、方位采样、极点标签、主极化切换、错误与导出。[六种状态预览](../ui-ux/ArrayCraft-Antenna.png)。导入时保留当前麦克风工程与录音。

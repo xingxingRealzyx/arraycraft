@@ -181,8 +181,20 @@ fn run() -> Result<String, String> {
         }
         ("verify", [path, calibration, holdouts @ ..]) => {
             let request: mic::VerificationRequest = read_json(path)?;
-            check(&request.design)?;
             let files: Vec<_> = holdouts.iter().map(Path::new).collect();
+            if let Some(inputs) = external {
+                let [board, model, capture] = inputs else {
+                    return Err("核对 PCB 需要贴装、麦克风模型及采集配置三个 JSON 文件".into());
+                };
+                return json(mic::verify_with_pcb(
+                    request,
+                    Path::new(calibration),
+                    &files,
+                    [read_input(board)?, read_input(model)?, read_input(capture)?]
+                        .each_ref()
+                        .map(Vec::as_slice),
+                )?);
+            }
             json(mic::verify(request, Path::new(calibration), &files)?)
         }
         ("calibrate", [path, wav, az, el]) => {

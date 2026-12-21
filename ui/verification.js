@@ -14,6 +14,10 @@ function openVerification(preview, samePreview) {
   const rows = $('verifyRows')
   const { recording, project, result } = preview
   const channels = project.elements.map((e) => e.id)
+  const check = $('verifyCheck')
+  const pickers = Array.from($('verifyInputs').querySelectorAll('button'))
+  const selected = new Map()
+  let evidence = null, checkFailed = false
   const verdict = { pass: '限值内', fail: '超限', ambiguous: '有歧义', unrated: '未设限值' }
   let inputs = [],
     names = [],
@@ -30,17 +34,54 @@ function openVerification(preview, samePreview) {
   function state() {
     for (const el of dialog.querySelectorAll('button,input,select')) el.disabled = !!busy
     for (const close of dialog.querySelectorAll('.close')) close.disabled = !!busy && busy !== 'verify'
+    check.disabled = !!busy || !project.pcb
+    $('verifyInputs').hidden = !check.checked
+    for (const picker of pickers) {
+      const file = selected.get(picker.dataset.role)
+      picker.disabled = !!busy || !check.checked
+      picker.classList.toggle('empty', !file)
+      locale.text(picker.querySelector('span'), file ? locale.literal(file.name) : '选择 JSON')
+      locale.attr(picker, 'title', locale.literal(file?.name ?? ''))
+    }
+    showEvidence()
     confirmed.disabled = !!busy || !batch
     run.disabled =
-      !!busy || !batch || !confirmed.checked || !limit.validity.valid || !inputs.every(valid)
+      !!busy || !batch || !confirmed.checked || !limit.validity.valid || !inputs.every(valid) ||
+      (check.checked && selected.size !== pickers.length)
     save.disabled = !!busy || !report
     write('verifyRun', busy === 'verify' ? '正在复验…' : '开始复验')
     write('verifyChoose', names.length ? '重选 WAV' : '选择复验 WAV')
     write('verifySave', busy === 'verification-save' ? '正在导出…' : '导出 JSON')
   }
+  function showEvidence() {
+    let text, style = ''
+    if (!project.pcb) text = '未绑定 PCB，仅比较录音。'
+    else if (!check.checked) {
+      text = '未核对当前 PCB，仅比较录音。'
+      style = 'ambiguous'
+    } else if (evidence) {
+      const revision = evidence.current_revision, rate = hz(result.sample_rate_hz)
+      text = {
+        zh: `已核对 · 板图 r${revision} · ${channels.length} 声道 · ${rate}`,
+        en: `Checked · Board r${revision} · ${channels.length} channels · ${rate}`,
+      }
+      style = 'pass'
+    } else if (checkFailed) {
+      text = '核对未完成。请检查所选文件。'
+      style = 'ambiguous'
+    } else if (!selected.size) text = '请选择三份 JSON。开始复验时核对。'
+    else text = {
+      zh: `已选择 ${selected.size} / 3 份文件。开始复验时核对。`,
+      en: `${selected.size} of 3 files selected. Checked when verification starts.`,
+    }
+    $('verifyEvidence').className = style
+    write('verifyEvidence', text)
+  }
   function clear() {
     ++verificationEpoch
     report = null
+    evidence = null
+    checkFailed = false
     for (const row of rows.rows) {
       for (const cell of Array.from(row.cells).slice(2)) {
         locale.text(cell, '—')
@@ -49,6 +90,7 @@ function openVerification(preview, samePreview) {
       }
     }
     $('verifySummary').hidden = true
+    $('verifyScope').hidden = true
     message('verifyError')
     message('verifyWarnings')
     message('verifyStatus')
@@ -107,7 +149,12 @@ function openVerification(preview, samePreview) {
       r.calibration_name !== recording.name ||
       r.rows.length !== names.length ||
       r.rows.some((v, i) => v.name !== names[i] || v.expected_deg !== request.bearings_deg[i]) ||
-      r.pcb_matches === false
+      r.pcb_matches !== (project.pcb ? true : null) ||
+      r.hardware_validation !== 'unverified' ||
+      r.pcb_check?.status !== (check.checked ? 'matched' : project.pcb ? 'unchecked' : 'unmapped') ||
+      (check.checked && (!Number.isSafeInteger(r.pcb_check.current_revision) ||
+        !['placement', 'model', 'capture'].every((key) =>
+          /^[a-f0-9]{64}$/.test(r.pcb_check[key + '_file_sha256']))))
     )
       throw Error('录音、校准值或声道顺序与当前预览不符，请重新核对。')
     const warnings = new Set()
@@ -139,23 +186,38 @@ function openVerification(preview, samePreview) {
     write('verifyVerdict', verdict[r.status])
     $('verifyVerdict').className = r.status
     $('verifySummary').hidden = false
+    $('verifyScope').hidden = false
+    if (check.checked) evidence = r.pcb_check
     const notes = [...r.warnings, ...r.calibration.warnings, ...warnings]
     message('verifyWarnings', [...new Set(notes)].join('\n'))
     $('verifyWarnings').scrollTop = $('verifyTable').scrollTop = 0
     report = data.id
   }
-  async function perform(action) {
+  async function perform(action, role) {
     if (busy || !samePreview()) return
     busy = action
+    if (action === 'verification-json') {
+      selected.delete(role)
+      confirmed.checked = false
+      clear()
+    }
     if (action === 'verification-files') replaceFiles([], null)
     if (action === 'verify') clear()
     const epoch = ++verificationEpoch
     state()
     message('verifyError')
     message('verifyStatus')
-    const kind = json({ id: recording.id, batch, report })
+    const checks = check.checked && (action === 'verify' || action === 'verification-save')
+      ? pickers.map((p) => selected.get(p.dataset.role).id)
+      : undefined
+    const kind = json({ id: recording.id, batch, report, checks, role })
     try {
-      if (action === 'verification-files') {
+      if (action === 'verification-json') {
+        const file = await call(action, '', kind)
+        if (!current(epoch)) return
+        if (file) selected.set(role, file)
+        else message('verifyStatus', '已取消选择。')
+      } else if (action === 'verification-files') {
         const files = await call(action, '', kind)
         if (!current(epoch)) return
         if (files) replaceFiles(JSON.parse(files.text), files.id)
@@ -179,11 +241,15 @@ function openVerification(preview, samePreview) {
     } catch (error) {
       if (!current(epoch)) return
       clear()
+      checkFailed = check.checked && action !== 'verification-files'
       message('verifyError', error.message)
     } finally {
       if (dialog.open && samePreview() && dialog.onclose === close) {
         busy = ''
         state()
+        if (!$('verifyError').hidden) $('verifyError').scrollIntoView({ block: 'nearest' })
+        else if (report && action === 'verify') $('verifyScope').scrollIntoView({ block: 'nearest' })
+        else if (action === 'verification-save') $('verifyStatus').scrollIntoView({ block: 'nearest' })
       }
     }
   }
@@ -209,6 +275,14 @@ function openVerification(preview, samePreview) {
   )
   source.value = 'unspecified'
   limit.value = ''
+  $('verifyCheckLabel').hidden = !project.pcb
+  check.checked = !!project.pcb
+  check.onchange = () => {
+    selected.clear()
+    confirmed.checked = false
+    changed()
+  }
+  for (const p of pickers) p.onclick = () => perform('verification-json', p.dataset.role)
   replaceFiles([], null)
   source.onchange = limit.oninput = confirmed.onchange = changed
   choose.onclick = () => perform('verification-files')
@@ -219,4 +293,5 @@ function openVerification(preview, samePreview) {
     if (busy && busy !== 'verify') e.preventDefault()
   }
   dialog.showModal()
+  dialog.querySelector('section').scrollTop = 0
 }

@@ -92,6 +92,7 @@ const board = {
 }
 let pcbFile = JSON.stringify(board)
 const pcbRequests = []
+const verificationInputs = new Map()
 
 function bridge({ id, action, text, kind }) {
   const success = (value, name = '') => ({ id, ok: true, text: value, name, canceled: false })
@@ -118,7 +119,7 @@ function bridge({ id, action, text, kind }) {
   if (action === 'pcb-file') return pcbFile ? success(pcbFile, 'ring-06.json') : { id, ok: false, canceled: true }
   if (action === 'pcb') pcbRequests.push(text)
   const spatial = action === 'spectrum' || action === 'mvdr-beam'
-  const verifying = ['verification-files', 'verify', 'verification-save'].includes(action)
+  const verifying = ['verification-files', 'verification-json', 'verify', 'verification-save'].includes(action)
   if (verifying || spatial || action === 'calibrate' || action === 'check-recording') {
     assert.equal(JSON.parse(kind).id, recordingId)
     if (fs.statSync(wav).mtimeMs !== inspectedStamp)
@@ -126,6 +127,11 @@ function bridge({ id, action, text, kind }) {
     if (action === 'check-recording') return success('')
   }
   if (verifying) {
+    if (action === 'verification-json') {
+      const name = { placement: 'Board', microphone: 'Microphone', capture: 'Capture' }[JSON.parse(kind).role] + '.json'
+      verificationInputs.set(id, path.join(process.env.ARRAYCRAFT_VERIFICATION_DEMO, name))
+      return success('', name)
+    }
     if (action === 'verification-files') {
       if (!trials) return { id, ok: false, canceled: true }
       verificationBatch = id
@@ -147,7 +153,11 @@ function bridge({ id, action, text, kind }) {
     action,
   )
   const args = action === 'example' ? [action] : [action, '-']
-  if (action === 'verify') args.push(wav, ...trials)
+  if (action === 'verify') {
+    args.push(wav, ...trials)
+    const checks = JSON.parse(kind).checks
+    if (checks) args.push('--check-pcb', ...checks.map((id) => verificationInputs.get(id)))
+  }
   if (action === 'inspect-audio') {
     recordingId = null
     if (cancelAudio) return { id, ok: false, canceled: true }
@@ -650,6 +660,9 @@ async function run() {
     assert(await page.isDisabled('#verifyRun'))
     await bearing(1).fill('1')
     await verify('pass')
+    assert(await page.isHidden('#verifyCheckLabel'))
+    assert.equal(verification.pcb_check.status, 'unmapped')
+    assert.equal(verification.hardware_validation, 'unverified')
     assert.equal(verification.source, 'synthetic')
     assert.equal(verification.rows[1].after.error_deg, -2)
     assert.match(await page.textContent('#verifyRows'), /359°\s+-2°/)
@@ -1017,6 +1030,28 @@ async function run() {
       for (const [i, degrees] of request.bearings_deg.entries()) await bearing(i).fill(String(degrees))
       await page.selectOption('#verifySource', request.source)
       await page.fill('#verifyLimit', String(request.limit_deg))
+      if (request.design.pcb) {
+        assert(await page.isChecked('#verifyCheck'))
+        await page.setViewportSize({ width: 1024, height: 680 })
+        await snap('verify-pcb-default')
+        for (const role of ['placement', 'microphone', 'capture']) {
+          const selector = '#verifyInputs [data-role="' + role + '"]'
+          await click(selector)
+          await visible(selector + '[title$=".json"]')
+        }
+        await click('#verifyConfirmed')
+        await verify('pass')
+        const checked = JSON.parse(fs.readFileSync(path.join(verificationDemo, 'Checked.json'), 'utf8'))
+        assert.deepEqual(verification, checked)
+        assert(await page.locator('#verifyScope').evaluate((scope) =>
+          scope.getBoundingClientRect().bottom <= scope.closest('section').getBoundingClientRect().bottom + 1,
+        ))
+        await snap('verify-pcb-checked')
+        await click('#verifyCheck')
+        assert(await page.isDisabled('#verifySave'))
+        assert(!(await page.isChecked('#verifyConfirmed')))
+        await page.setViewportSize({ width: 1440, height: 900 })
+      }
       await click('#verifyConfirmed')
       await verify('pass')
       assert.deepEqual(verification, expected)

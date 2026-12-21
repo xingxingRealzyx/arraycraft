@@ -37,6 +37,8 @@ target/release/arraycraft locate examples/six-mic.arraycraft "dist/演示录音-
 
 The expected `azimuth_deg` is **37°**. For real recordings, keep project elements in WAV channel order and check alternative directions. A linear array can give mirrored bearings. Use separate recordings to calibrate the channels and evaluate the correction.
 
+For mapped arrays, [calibration verification](docs/verification.md#核对当前-pcb) defaults to checking the current placement, microphone profile and independent capture record. Choose the three JSON files in the app or append `--check-pcb Board.json Microphone.json Capture.json` to the CLI verification command after the WAV files. The report records the checked revision and file digests separately from the angular error verdict. A match and a passing error limit do not certify assembly or wiring. Projects without a PCB mapping still work with recordings alone.
+
 | Task | Guide |
 | --- | --- |
 | Understand the scalar model, aperture and spacing | [Array math](docs/math.md) |

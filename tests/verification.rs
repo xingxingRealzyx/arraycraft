@@ -1,9 +1,12 @@
 use arraycraft::{
     catalog::Design,
     example,
-    mic::{self, Source, Verdict, VerificationRequest},
+    mic::{self, PcbCheck, Source, Verdict, VerificationRequest},
+    pcb,
 };
 use hound::{SampleFormat, WavSpec, WavWriter};
+use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{f64::consts::TAU, fs, path::PathBuf};
 
 struct Fixture(PathBuf);
@@ -84,6 +87,8 @@ fn wrapped_errors_use_blind_peaks_and_external_limits() {
     assert_eq!(original.rows[0].after.error_deg, 2.);
     assert_eq!(original.after.mae_deg, 2.);
     assert_eq!(original.status, Verdict::Pass);
+    assert!(matches!(original.pcb_check, PcbCheck::Unmapped));
+    assert_eq!(original.hardware_validation, "unverified");
     assert!(!original.wiring.sufficient_directions);
     q.bearings_deg[0] = 4.;
     let missed = mic::verify(q.clone(), &cal, &[&test]).unwrap();
@@ -98,6 +103,70 @@ fn wrapped_errors_use_blind_peaks_and_external_limits() {
     assert_eq!(
         mic::verify(q, &cal, &[&test]).unwrap().status,
         Verdict::Unrated
+    );
+}
+
+#[test]
+fn checked_files_bind_the_report_without_certifying_hardware() {
+    let f = Fixture::new("pcb");
+    let cal = f.source("cal", 37.);
+    let hold = f.source("hold", 121.);
+    let mut q = request(vec![121.]);
+    let model = json!({
+        "format":"craft.microphone/1","part_id":"TEST-MIC","mpn":"Synthetic",
+        "source":"Fixture only","basis":"estimated","library_revision":8,
+        "library_sha256":"ab".repeat(32),"model_sha256":"cd".repeat(32),
+        "port_mm":[0.,0.,0.],"axis":[0.,0.,1.],"pattern":"omni"
+    });
+    let placements = q
+        .design
+        .project
+        .elements
+        .iter()
+        .map(|e| {
+            let [x, y, _] = e.position_mm;
+            json!({"reference":e.id,"origin_nm":[(x*1e6).round() as i64, (y*1e6).round() as i64],
+               "rotation_deg":0,"side":"top","model_key":"de".repeat(32)})
+        })
+        .collect::<Vec<_>>();
+    let mut board = json!({
+        "format":"pcbcraft.array-placements/1","board_sha256":"ef".repeat(32),
+        "revision":4,"thickness_nm":1_600_000,"library_sha256":"ab".repeat(32),
+        "library_revision":8,"part_id":"TEST-MIC","mpn":"Synthetic",
+        "placements":placements,"dnp":[]
+    });
+    q.design.microphone = Some(serde_json::from_value(model.clone()).unwrap());
+    q.design = pcb::review(pcb::Request {
+        design: q.design,
+        board: serde_json::from_value(board.clone()).unwrap(),
+        channels: Some(q.channels.clone()),
+    })
+    .unwrap()
+    .design
+    .unwrap();
+    let comparison = mic::verify(q.clone(), &cal, &[&hold]).unwrap();
+    assert_eq!(comparison.pcb_matches, Some(true));
+    assert!(matches!(comparison.pcb_check, PcbCheck::Unchecked));
+    let capture = json!({"format":"arraycraft.capture/1","board_sha256":board["board_sha256"],
+        "sample_rate_hz":48000,"channels":q.channels});
+    board["revision"] = json!(8);
+    let files = [board, model, capture].map(|v| serde_json::to_vec_pretty(&v).unwrap());
+    let report =
+        mic::verify_with_pcb(q, &cal, &[&hold], files.each_ref().map(Vec::as_slice)).unwrap();
+    assert_eq!(report.status, Verdict::Pass);
+    assert!(!report.wiring.sufficient_directions);
+    let encoded = serde_json::to_value(report).unwrap();
+    assert_eq!(encoded["original_design"]["pcb"]["board"]["revision"], 4);
+    assert_eq!(encoded["hardware_validation"], "unverified");
+    let [placement, model, capture] = files.map(|file| format!("{:x}", Sha256::digest(file)));
+    assert_eq!(
+        encoded["pcb_check"],
+        json!({
+            "status":"matched","current_revision":8,
+            "placement_file_sha256":placement,
+            "model_file_sha256":model,
+            "capture_file_sha256":capture
+        })
     );
 }
 

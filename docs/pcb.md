@@ -86,6 +86,6 @@ arraycraft header Mapped.arraycraft --check-pcb Current.json Microphone.json Cap
 
 `header`、`inspect-audio`、`calibrate`、`verify`、`locate`、`spectrum`、`beamform` 和 `mvdr-beam` 均可在最后追加上面的 `--check-pcb` 和三个文件。命令对实际参与计算的同一份工程进行检查，缺少 PCB 记录或发现不符时，读取 WAV 和创建波束文件前即以非零状态退出，错误写入标准错误。原有输出格式与通道校正值保持不变。可将一个 JSON 路径替换为 `-` 从标准输入读取。
 
-Rust 调用方可使用 `Design::check_recording` 核对内嵌映射，或用 `pcb::check_capture` 同时核对三个外部来源。只接收 `Project` 的底层函数没有 PCB 信息。采集配置必须来自独立记录，直接抄写待检工程的声道表无法揭示接线错误。普通 WAV 的通道数和采样率也不能证明位号或板图来源，仍应做[多方位接线复验](verification.md)。
+桌面端在「校准复验」里提供[同一套外部核对](verification.md#核对当前-pcb)。Rust 调用方可使用 `Design::check_recording` 核对内嵌映射，或用 `pcb::check_capture` 同时核对三个外部来源。调用 `mic::verify_with_pcb` 时按贴装、模型、采集顺序传入三份原始字节，报告会保存 SHA-256 和核对状态。只接收 `Project` 的底层函数没有 PCB 信息。采集配置必须来自独立记录，直接抄写待检工程的声道表无法揭示接线错误。普通 WAV 的通道数和采样率也不能证明位号或板图来源，仍应做[多方位接线复验](verification.md)。
 
 工程最多 256 个阵元，录音处理支持 2 至 32 个同步声道。当前测试覆盖合成信号。声孔变换不会检查 PCB 是否已开通声孔、声学密封、外壳遮挡或实物通道一致性。

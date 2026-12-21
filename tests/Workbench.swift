@@ -6,12 +6,13 @@ import WebKit
 @MainActor var workbenchBeam: URL?
 @MainActor var workbenchVerification: [URL]?
 @MainActor var workbenchVerificationOutput: URL?
+@MainActor var workbenchInputs: [PCBInput: URL] = [:]
 @MainActor var workbenchAntenna: URL?
 @MainActor var workbenchAntennaOutput: URL?
 
 // Six synchronous microphones. Calibrate with a source overhead and a quieter
 // second channel. For horizontal localization use a plane wave from 37 degrees.
-private func recordingWAV(horizontal: Bool = false) -> Data {
+private func recordingWAV(horizontal: Bool = false, order: [Int]? = nil) -> Data {
     let count = 8192
     let size = UInt32(count * 6 * 2)
     var wav = Data("RIFF".utf8)
@@ -26,8 +27,10 @@ private func recordingWAV(horizontal: Bool = false) -> Data {
     append(size)
     for frame in 0..<count {
         for i in 0..<6 {
-            let angle = Double(i * 60 - 37) * Double.pi / 180
-            let t = Double(frame) / 48000 + (horizontal ? 0.025 * cos(angle) / 343 : 0)
+            let n = order?[i] ?? (i + 1)
+            let angle = Double((n - 1) * 60 - 37) * Double.pi / 180
+            let height = order == nil ? 0.0 : (n > 4 ? -0.0021 : 0.0005)
+            let t = Double(frame) / 48000 + (horizontal ? 0.025 * cos(angle) : height) / 343
             let sample = sin(2 * Double.pi * t * (500 + 3250 * 48000 * t / Double(count)))
             append(Int16(sample * (!horizontal && i == 1 ? 9000 : 12000)))
         }
@@ -255,6 +258,7 @@ func verifyWorkbench(_ web: WKWebView) {
             let report = try JSONSerialization.jsonObject(with: Data(contentsOf: verification)) as? [String: Any]
             guard report?["format"] as? String == "arraycraft.verification/1",
                   report?["source"] as? String == "synthetic",
+                  (report?["pcb_check"] as? [String:Any])?["status"] as? String == "unmapped",
                   report?["status"] as? String == "pass" else { throw HostError("复验导出内容不符") }
             try Data("altered".utf8).write(to: trial)
             workbenchVerificationOutput = root.appendingPathComponent("Stale.json")
@@ -447,17 +451,121 @@ func verifyWorkbench(_ web: WKWebView) {
                 await until(() => ready() && !get('pcbDialog').open, 'PCB import');
                 if (!get('channels').rows[0].textContent.includes('MIC2') ||
                     !get('pcbSource').textContent.includes('PCB #8')) throw Error('unexpected PCB order');
+                return JSON.stringify([project.pcb.board,project.microphone]);
+            """
+            let records = try await web.callAsyncJavaScript(apply, arguments: [:], in: nil, contentWorld: .page) as! String
+            try await verifyPCBFiles(web, helper, calibrate, records)
+            let undo = helper + """
                 window.arraycraftCommand('undo');
                 await until(() => ready() && get('pcbSource').hidden, 'PCB undo');
                 return 'Desktop · PCB preview, WAV mapping, apply and undo passed';
             """
-            print(try await web.callAsyncJavaScript(apply, arguments: [:], in: nil, contentWorld: .page) ?? "-")
+            print(try await web.callAsyncJavaScript(undo, arguments: [:], in: nil, contentWorld: .page) ?? "-")
             exit(0)
         } catch {
             fputs("ArrayCraft smoke test: \(error)\n", stderr)
             exit(1)
         }
     }
+}
+
+@MainActor
+private func verifyPCBFiles(_ web: WKWebView, _ helper: String, _ calibrate: String, _ records: String) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer {
+        workbenchInputs.removeAll()
+        workbenchVerification = nil
+        workbenchVerificationOutput = nil
+        workbenchRecording = nil
+        try? FileManager.default.removeItem(at: root)
+    }
+    let order = [2, 4, 6, 3, 1, 5]
+    let inputs = try JSONSerialization.jsonObject(with: Data(records.utf8)) as! [[String:Any]]
+    let placement = root.appendingPathComponent("Board.json")
+    let model = root.appendingPathComponent("Profile.json")
+    let capture = root.appendingPathComponent("Capture.json")
+    try JSONSerialization.data(withJSONObject: inputs[0]).write(to: placement)
+    try JSONSerialization.data(withJSONObject: inputs[1]).write(to: model)
+    func wiring(_ ids: [Int]) throws {
+        let data: [String:Any] = ["format":"arraycraft.capture/1","sample_rate_hz":48000,
+                                  "board_sha256":String(repeating: "3", count:64),
+                                  "channels":ids.map { "MIC\($0)" }]
+        try JSONSerialization.data(withJSONObject: data).write(to: capture)
+    }
+    try wiring([1,2,3,4,5,6])
+    workbenchInputs = [.placement:placement, .microphone:model, .capture:capture]
+    let cal = root.appendingPathComponent("Calibration.wav")
+    let trial = root.appendingPathComponent("Holdout.wav")
+    try recordingWAV(order:order).write(to: cal)
+    try recordingWAV(horizontal:true, order:order).write(to: trial)
+    workbenchRecording = cal
+    workbenchVerification = [trial]
+    let output = root.appendingPathComponent("Verified.json")
+    workbenchVerificationOutput = output
+    _ = try await web.callAsyncJavaScript(calibrate, arguments: [:], in: nil, contentWorld: .page)
+    let tools = helper + """
+        const pick = async role => {
+            const el = get('verifyInputs').querySelector('[data-role="'+role+'"]');
+            el.click();
+            await until(()=>!el.disabled && !!el.title,'select '+role);
+            if (get('verifyConfirmed').checked || !get('verifySave').disabled) throw Error('old evidence');
+        };
+        const run = async () => {
+            get('verifyConfirmed').click();
+            get('verifyRun').click();
+            await until(()=>!get('verifySummary').hidden || !get('verifyError').hidden,'verify inputs');
+        };
+    """
+    let swapped = tools + """
+        get('calVerify').click();
+        if (!get('verifyCheck').checked) throw Error('PCB check not enabled');
+        get('verifyChoose').click();
+        await until(()=>get('verifyRows').rows.length===1,'load trial');
+        const bearing = get('verifyRows').querySelector('input');
+        bearing.value='37'; bearing.dispatchEvent(new Event('input'));
+        get('verifySource').value='synthetic';
+        get('verifyLimit').value='5';
+        await pick('placement'); await pick('microphone');
+        get('verifyConfirmed').click();
+        if (!get('verifyRun').disabled) throw Error('partial evidence accepted');
+        await pick('capture'); await run();
+        if (!get('verifyError').textContent.includes('第 1 声道') || !get('verifySave').disabled)
+            throw Error('expected channel conflict, got '+get('verifyError').textContent);
+    """
+    _ = try await web.callAsyncJavaScript(swapped, arguments: [:], in: nil, contentWorld: .page)
+    try wiring(order)
+    let match = tools + """
+        await pick('capture'); await run();
+        if (!get('verifyEvidence').textContent.includes('r8') || get('verifyScope').hidden)
+            throw Error('missing evidence '+get('verifyError').textContent);
+        get('verifySave').click();
+        await until(()=>get('verifyStatus').textContent.includes('已导出'),'save checked report');
+    """
+    _ = try await web.callAsyncJavaScript(match, arguments: [:], in: nil, contentWorld: .page)
+    try await snapshot(web, "ARRAYCRAFT_PCB_VERIFICATION_SCREENSHOT")
+    let report = try JSONSerialization.jsonObject(with: Data(contentsOf: output)) as! [String:Any]
+    guard (report["pcb_check"] as? [String:Any])?["status"] as? String == "matched",
+          report["hardware_validation"] as? String == "unverified",
+          report["status"] as? String == "pass" else { throw HostError("PCB check report mismatch") }
+    let stale = root.appendingPathComponent("Stale.json")
+    workbenchVerificationOutput = stale
+    try wiring([1,2,3,4,5,6])
+    let expired = tools + """
+        get('verifySave').click();
+        await until(()=>!get('verifyError').hidden, 'reject changed capture');
+        if (!get('verifyError').textContent.includes('采集配置已更改') || !get('verifySummary').hidden ||
+            !get('verifySave').disabled) throw Error('stale evidence');
+        get('verifyCheck').click();
+        if (!get('verifyInputs').hidden || get('verifyConfirmed').checked) throw Error('unchecked state');
+        await run();
+        if (!get('verifyEvidence').textContent.includes('未核对') || get('verifySummary').hidden)
+            throw Error('unchecked comparison failed');
+        for(const id of ['verifyDialog','calDialog','audioDialog']) get(id).querySelector('.close').click();
+        return 'Desktop · PCB file selection, conflict, export, expiry and unchecked comparison passed';
+    """
+    print(try await web.callAsyncJavaScript(expired, arguments: [:], in: nil, contentWorld: .page) ?? "-")
+    guard !FileManager.default.fileExists(atPath: stale.path) else { throw HostError("Stale report exported") }
 }
 
 @MainActor
@@ -500,6 +608,28 @@ private func verifySolver() throws {
     try marker.write(to: audio)
     try marker.write(to: export)
     let calibrationStamp = try RecordingStamp(audio)
+    // A file with a different role must fail before running the solver. An
+    // in-place edit cannot pass just by restoring its size and timestamp.
+    let captureFile = dir.appendingPathComponent("capture.json")
+    let timestamp = Date(timeIntervalSince1970: 1_700_000_001)
+    func writeCapture(_ rate: Int) throws {
+        let text = #"{"format":"arraycraft.capture/1","sample_rate_hz":\#(rate)}"#
+        try Data(text.utf8).write(to: captureFile)
+        try FileManager.default.setAttributes([.modificationDate: timestamp], ofItemAtPath: captureFile.path)
+    }
+    try writeCapture(48000)
+    do {
+        _ = try VerificationFile(id: 1, role: .microphone, url: captureFile)
+        throw HostError("Wrong PCB input type accepted")
+    } catch let error as HostError where error.localizedDescription.contains("craft.microphone/1") {}
+    let selected = try VerificationFile(id: 2, role: .capture, url: captureFile)
+    let before = try RecordingStamp(captureFile)
+    try writeCapture(44100)
+    guard try RecordingStamp(captureFile) == before else { throw HostError("Unexpected fixture stamp") }
+    do {
+        _ = try selected.stage(in: dir)
+        throw HostError("Changed input with preserved timestamp accepted")
+    } catch let error as HostError where error.localizedDescription.contains("采集配置已更改") {}
     for files in [[], Array(repeating: export, count: 33)] {
         do {
             _ = try VerificationBatch(id: 1, urls: files, calibration: calibrationStamp)

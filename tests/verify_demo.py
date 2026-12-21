@@ -1,5 +1,6 @@
 """Run independent six-channel calibration trials, optionally on PCB geometry."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -32,8 +33,8 @@ def run(folder, original, binary):
         path.write_bytes(recording(design, angle))
         files.append(path)
 
-    def verify(data, wav):
-        return json.loads(subprocess.check_output([binary, "verify", "-", *wav], input=json.dumps(data).encode()))
+    def verify(data, wav, *checks):
+        return json.loads(subprocess.check_output([binary, "verify", "-", *wav, *checks], input=json.dumps(data).encode()))
 
     report = verify(request, files)
     check(report["status"] == "pass", report["warnings"])
@@ -42,6 +43,8 @@ def run(folder, original, binary):
     check(report["calibration"]["reference"] == channels[0], "reference order")
     check(report["before"]["mae_deg"] > 2 and report["after"]["max_abs_deg"] <= 1, "bearing regression")
     check(report["pcb_matches"] == (True if "pcb" in design else None), "PCB identity")
+    check(report["pcb_check"]["status"] == ("unchecked" if design.get("pcb") else "unmapped") and
+          report["hardware_validation"] == "unverified", "Unexpected verification scope")
     check(report["calibration"]["design"].get("pcb") == design.get("pcb"), "PCB metadata")
     check(len(set([report["calibration_pcm_sha256"]] + [r["pcm_sha256"] for r in report["rows"]])) == 5,
           "duplicate fingerprint")
@@ -53,6 +56,23 @@ def run(folder, original, binary):
     write("After.arraycraft", report["calibration"]["design"])
     write("Request.json", request)
     write("Verification.json", report)
+    checks = []
+    if design.get("pcb"):
+        # This script is the recorder for these synthetic WAVs. Never derive a
+        # real recorder's channel list from a project under test.
+        board = design["pcb"]["board"]
+        write("Board.json", board)
+        write("Microphone.json", design["microphone"])
+        write("Capture.json", dict(format="arraycraft.capture/1", board_sha256=board["board_sha256"],
+                                   sample_rate_hz=design["sample_rate_hz"], channels=channels))
+        inputs = [folder / name for name in ("Board.json", "Microphone.json", "Capture.json")]
+        checks = ["--check-pcb", *inputs]
+        checked = verify(request, files, *checks)
+        proof = {f"{key}_file_sha256": hashlib.sha256(item.read_bytes()).hexdigest()
+                 for key, item in zip(("placement", "model", "capture"), inputs)}
+        proof.update(status="matched", current_revision=board["revision"])
+        check(checked == dict(report, pcb_check=proof), "Expected file evidence with identical error verdict")
+        write("Checked.json", checked)
     # Swap the reference and its neighbour throughout, including in the fit.
     # The mapping declaration still matches. Only multi-angle evidence can
     # tell a fixed wiring permutation from fixed per-channel timing offsets.
@@ -65,7 +85,8 @@ def run(folder, original, binary):
             changed = Path(tmp) / path.name
             changed.write_bytes(data)
             crossed.append(changed)
-        swapped = verify(dict(request, limit_deg=180), crossed)
+        swapped = verify(dict(request, limit_deg=180), crossed, *checks)
+        check(swapped["hardware_validation"] == "unverified", "Matched declarations cannot prove wiring")
         check(swapped["status"] == "ambiguous" and swapped["wiring"]["suspect"] and
               [r["candidate_id"] for r in swapped["wiring"]["channels"][:2]] == channels[:2][::-1],
               swapped["warnings"])

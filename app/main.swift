@@ -11,7 +11,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var panelActive = false
     private var recording: (id: Int, url: URL, stamp: RecordingStamp)?
     private var verificationBatch: VerificationBatch?
-    private var verificationReport: (id: Int, text: String)?
+    private var verificationInputs: [PCBInput: VerificationFile] = [:]
+    private var verificationReport: (id: Int, text: String, checks: [VerificationFile]?)?
     private var antennaInput: (id: Int, url: URL, stamp: RecordingStamp)?
     private var antennaReport: (id: Int, text: String)?
     private var audioRequest: Int?
@@ -142,6 +143,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         antennaInput = nil
         antennaReport = nil
         recording = nil
+        verificationInputs.removeAll()
         verificationBatch = nil
         verificationReport = nil
         audioRequest = nil
@@ -210,11 +212,19 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 return reply(id, tr("请重新选择并检查 WAV 录音。", "Select and check the WAV recording again."), ok: false)
             }
             solve(id, action, text, audio: recording.url, calibration: request)
-        case "verification-files", "verify", "verification-save":
+        case "verification-files", "verification-json", "verify", "verification-save":
             guard let recording, let kind = data["kind"] as? String,
                   let request = try? JSONDecoder().decode(VerificationRequest.self, from: Data(kind.utf8)),
                   request.id == recording.id else {
                 return reply(id, tr("校准录音已失效，请重选 WAV。", "The calibration recording has expired. Select the WAV file again."), ok: false)
+            }
+            if action == "verification-json" {
+                guard let role = request.role else {
+                    return reply(id, tr("核对文件类型无效。", "Invalid PCB file type."), ok: false)
+                }
+                verificationInputs[role] = nil
+                verificationReport = nil
+                return choose(id, action, kind, "", role: role)
             }
             if action == "verification-files" {
                 return choose(id, action, kind, "")
@@ -224,7 +234,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             }
             if action == "verify" {
                 verificationReport = nil
-                solve(id, action, text, audio: recording.url, verification: batch)
+                var checks: [VerificationFile]?
+                if let ids = request.checks {
+                    let inputs = PCBInput.allCases.compactMap { verificationInputs[$0] }
+                    guard inputs.count == PCBInput.allCases.count, ids == inputs.map(\.id) else {
+                        return reply(id, tr("请重新选择三份 PCB 核对文件。", "Select all three PCB check files again."), ok: false)
+                    }
+                    checks = inputs
+                }
+                solve(id, action, text, audio: recording.url, verification: batch, checks: checks)
             } else {
                 choose(id, action, kind, "")
             }
@@ -248,12 +266,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     private func solve(_ id: Int, _ action: String, _ text: String, audio: URL? = nil, output: URL? = nil,
                        calibration: CalibrationRequest? = nil, spatial: SpatialRequest? = nil,
-                       verification: VerificationBatch? = nil) {
+                       verification: VerificationBatch? = nil, checks: [VerificationFile]? = nil) {
         let expected = action == "inspect-audio" ? nil : recording?.stamp
         let antenna = action == "antenna" ? antennaInput : nil
         let solver = Solver(executable: cli, action: action, text: text, audio: audio, output: output,
                             calibration: calibration, spatial: spatial, recordingStamp: expected,
-                            verification: verification)
+                            verification: verification, checks: checks)
         let key = UUID()
         let current = generation
         let stop = DispatchSemaphore(value: 0)
@@ -288,7 +306,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                         self.recording = (id, audio, stamp)
                     }
                     if action == "verify", let verification, self.verificationBatch?.id == verification.id {
-                        self.verificationReport = (id, outputText)
+                        self.verificationReport = (id, outputText, checks)
                     }
                     if let antenna, self.antennaInput?.id == antenna.id {
                         self.antennaReport = (id, outputText)
@@ -301,6 +319,19 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
     }
 
+    private func selectInput(_ id: Int, role: PCBInput, url: URL, recordingID: Int?) {
+        do {
+            guard let recording, recording.id == recordingID else {
+                throw HostError(tr("校准录音已失效，请重选 WAV。", "The calibration recording has expired. Select the WAV file again."))
+            }
+            try recording.stamp.verify(recording.url)
+            verificationInputs[role] = try VerificationFile(id: id, role: role, url: url)
+            reply(id, "", name: url.lastPathComponent)
+        } catch {
+            reply(id, error.localizedDescription, ok: false)
+        }
+    }
+
     private func finishVerification(_ id: Int, _ kind: String, urls: [URL], export: URL? = nil) {
         do {
             let request = try JSONDecoder().decode(VerificationRequest.self, from: Data(kind.utf8))
@@ -310,10 +341,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             try recording.stamp.verify(recording.url)
             if let export {
                 guard let batch = verificationBatch, request.batch == batch.id,
-                      let report = verificationReport, request.report == report.id else {
+                      let report = verificationReport, request.report == report.id,
+                      request.checks == report.checks?.map(\.id) else {
                     throw HostError(tr("复验结果已失效，请重新复验。", "The results have expired. Run verification again."))
                 }
                 try batch.verify()
+                try report.checks?.forEach { try $0.verify() }
                 guard !FileManager.default.fileExists(atPath: export.path) else {
                     throw HostError(tr("请为复验报告选择新的文件名。", "Choose a new filename for the verification report."))
                 }
@@ -353,10 +386,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         } catch { reply(id, error.localizedDescription, ok: false) }
     }
 
-    private func choose(_ id: Int, _ action: String, _ kind: String, _ text: String, spatial: SpatialRequest? = nil) {
+    private func choose(_ id: Int, _ action: String, _ kind: String, _ text: String,
+                        spatial: SpatialRequest? = nil, role: PCBInput? = nil) {
         guard !panelActive else { return reply(id, tr("请先关闭文件对话框。", "Close the file dialog first."), ok: false) }
         let panel: NSSavePanel
         let input = recording?.url
+        let recordingID = recording?.id
         switch action {
         case "antenna-file":
             antennaInput = nil
@@ -375,6 +410,17 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             panel = NSSavePanel()
             panel.allowedContentTypes = [.json]
             panel.nameFieldStringValue = "ArrayCraft-antenna.json"
+        case "verification-json":
+            guard let role else { return }
+            #if WORKBENCH_TEST
+            if let url = workbenchInputs[role] {
+                return selectInput(id, role: role, url: url, recordingID: recordingID)
+            }
+            #endif
+            let picker = NSOpenPanel()
+            picker.allowedContentTypes = [.json]
+            picker.message = role.label + " · " + role.format
+            panel = picker
         case "verification-files":
             verificationBatch = nil
             verificationReport = nil
@@ -402,6 +448,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             if action == "inspect-audio" {
                 // A failed or canceled replacement must never reuse an earlier WAV.
                 recording = nil
+                verificationInputs.removeAll()
                 verificationBatch = nil
                 verificationReport = nil
                 audioRequest = id
@@ -445,6 +492,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         case "inspect-audio": panel.title = tr("选择多声道录音", "Choose Multichannel Recording")
         case "antenna-file": panel.title = tr("导入天线阵列", "Import Antenna Array")
         case "verification-files": panel.title = tr("选择复验录音", "Choose Verification Recordings")
+        case "verification-json": panel.title = tr("核对当前 PCB", "Check current PCB")
         case "beamform", "mvdr-beam": panel.title = tr("导出波束音频", "Export Beamformed Audio")
         case "save" where kind == "project": panel.title = tr("保存工程", "Save Project")
         default: panel.title = tr("导出", "Export")
@@ -470,6 +518,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     self.antennaFile(id, url, report: kind)
                 case "verification-save":
                     self.finishVerification(id, kind, urls: [], export: url)
+                case "verification-json":
+                    guard let role else { return }
+                    self.selectInput(id, role: role, url: url, recordingID: recordingID)
                 case "inspect-audio":
                     self.solve(id, action, text, audio: url)
                 case "beamform", "mvdr-beam":

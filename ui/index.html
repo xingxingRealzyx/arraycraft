@@ -386,6 +386,15 @@
           <strong id="verifyFile"></strong>
           <span id="verifyMeta"></span>
         </div>
+        <div class="verifyPcb">
+          <label id="verifyCheckLabel"><input type="checkbox" id="verifyCheck" />核对当前 PCB</label>
+          <span id="verifyEvidence" role="status"></span>
+        </div>
+        <div id="verifyInputs" hidden>
+          <button data-role="placement"><strong>阵列贴装</strong>·<span></span></button>
+          <button data-role="microphone"><strong>麦克风模型</strong>·<span></span></button>
+          <button data-role="capture"><strong>采集配置</strong>·<span></span></button>
+        </div>
         <div class="verifyControls">
           <label>录音来源
             <select id="verifySource">
@@ -419,6 +428,7 @@
           <span>平均绝对误差 <b id="verifyMean"></b></span>
           <span>最大绝对误差 <b id="verifyWorst"></b></span>
         </div>
+        <p id="verifyScope" hidden>限值判定只针对本批录音，未验证实物装配与接线。</p>
         <p id="verifyStatus" role="status"></p>
         <p id="verifyWarnings" hidden></p>
         <p id="verifyError" role="alert" hidden></p>

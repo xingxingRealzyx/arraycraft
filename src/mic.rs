@@ -15,7 +15,9 @@ pub use calibration::{CalibrationReport, ChannelCorrection, calibrate};
 pub use spatial::{
     DEFAULT_LOADING, MvdrReport, Peak, SpectrumMethod, SpectrumReport, mvdr_beam, spectrum,
 };
-pub use verification::{Source, Verdict, VerificationReport, VerificationRequest, verify};
+pub use verification::{
+    PcbCheck, Source, Verdict, VerificationReport, VerificationRequest, verify, verify_with_pcb,
+};
 
 #[derive(Debug, Serialize)]
 pub struct MicReport {

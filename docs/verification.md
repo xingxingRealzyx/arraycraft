@@ -26,6 +26,16 @@ open dist/ArrayCraft.app
 
 0° 表示在本例的 1° 水平扫描网格上命中整数角度。双面板使用 TEST-MIC-001 测试模型。实录复验的结果与限制见[公开四麦线阵与 EM32 对照](measured.md)。
 
+## 核对当前 PCB
+
+绑定 PCB 的工程在「校准复验」中默认勾选「核对当前 PCB」。选择最新贴装导出、库中的麦克风模型和本批录音的[独立采集配置](pcb.md#复核当前板图与采集配置)，再确认 WAV 声道顺序。三项缺一时无法开始。请从实际采集系统取得位号顺序，照抄工程内的顺序会掩盖配置错误。
+
+桌面端按文件用途读取 JSON，每份上限 4 MiB。复验前后和导出时都会复查所选文件。若板图、模型、采样率或声道顺序有冲突，先核实来源。若文件被替换或改写，重新选择并复验。取消重选会清空该项，旧报告不能再导出。软件无法发现尚未导出的改板或返修，返修后应重新采集独立录音和配置。
+
+只比较录音时可取消勾选，报告会标记未核对。取消勾选仍会检查工程内嵌的 PCB 快照。没有 PCB 记录的工程无需提供这三份文件。
+
+给练习脚本传入已绑定 PCB 的六麦工程时，脚本还会生成合成练习专用的 `Board.json`、`Microphone.json`、`Capture.json`。可用它们复现 `Checked.json`，取消勾选可复现 `Verification.json`。这些练习文件只适用于同一脚本生成的 WAV。
+
 ## 无头运行
 
 ```sh
@@ -53,6 +63,16 @@ target/release/arraycraft verify "$d/Request.json" "$d/Calibrate-037deg.wav" \
 ## 读报告
 
 `arraycraft.verification/1` 保存原始工程、校准报告及修正工程、源声明、输入文件名和摘要。逐段报告给出校准前后独立计算的 SRP-PHAT 主峰、分数、其他候选和提示。已知角度只用于算误差和接线诊断，不参与主峰选择。每段误差为估计减已知方位，折回 [−180°, 180°)。总体 MAE、RMSE 和最大绝对误差包含所有录音，包括有歧义的样本。
+
+`pcb_matches` 仅表示工程与内嵌贴装快照的关系。外部证据单列在 `pcb_check.status`，旧版报告缺少此字段时不能推断完成过外部核对。
+
+| pcb_check.status | 含义 |
+| --- | --- |
+| unmapped | 工程未绑定 PCB |
+| unchecked | 工程与快照一致，本次未核对外部文件 |
+| matched | 三份外部记录与工程一致。另存当前贴装修订号 `current_revision` 和原始字节的 SHA-256，字段为 `placement_file_sha256`、`model_file_sha256`、`capture_file_sha256` |
+
+归档时保留原始 JSON，重新排版也会改变文件摘要。导入时的修订号、板图与模型摘要仍见 `original_design`。文件核对不能识别实物序列号或证明录音来自该板，`hardware_validation` 保持 `unverified`。以下 `status` 只评价本批录音。
 
 | status | 含义 |
 | --- | --- |

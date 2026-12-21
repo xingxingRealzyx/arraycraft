@@ -56,6 +56,8 @@ open dist/ArrayCraft.app
 
 在校准预览里点击「校准复验」，一次比较 1–32 段独立录音的定位误差，核对接线后再决定是否应用修正。使用 `python3 tests/verify_demo.py --demo` 生成[四方位练习](docs/verification.md)。
 
+已绑定 PCB 的工程默认[核对当前 PCB](docs/verification.md#核对当前-pcb)。选择当前贴装、麦克风模型和独立采集配置三份 JSON。桌面和 CLI 的复验报告会分别记录核对状态与定位误差。文件匹配且误差达标也不能证明实物装配和接线正确。
+
 点击工具栏「天线阵列」导入 [两端口示例](examples/antenna-two-port.json)，可切换主极化、选取截面、查看采样点和导出完整 JSON。也可用 [EMCraft 8 GHz 贴片联测](docs/antenna.md)生成完整的球面采样。
 
 [多源方位谱与 MVDR 音频导出](docs/spatial.md)支持双源演示。打开 `dist/Spatial-6Mic-Demo/Array.arraycraft`，在「录音验证」里选同目录的 `Mixture.wav`，点「多源方位谱」。用 MVDR / Capon 和 MUSIC 分别计算，源数均填 2。两种方法在该合成录音中都能找到 37° 和 121°。选中其中一个方位就能导出该方向的单声道 WAV。

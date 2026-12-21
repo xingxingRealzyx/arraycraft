@@ -1278,6 +1278,58 @@ body[data-state='error'] article {
   flex: none;
   color: var(--muted);
 }
+.verifyPcb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 30px;
+  margin-block: 10px 14px;
+  color: var(--muted);
+}
+#verifyCheckLabel {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+  height: 22px;
+}
+#verifyCheck {
+  accent-color: var(--blue);
+  width: 16px;
+  height: 16px;
+}
+#verifyInputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: -4px 0 16px;
+}
+#verifyInputs button {
+  justify-content: flex-start;
+  border: 1px solid var(--line);
+  height: 36px;
+}
+#verifyInputs strong {
+  flex: none;
+}
+#verifyInputs span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#verifyInputs .empty,
+#verifyScope {
+  color: var(--muted);
+}
+#verifyScope {
+  margin: 8px 0 0;
+}
+@media (max-width: 640px) {
+  #verifyInputs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .verifyControls {
   gap: 28px;
 }
@@ -1341,6 +1393,10 @@ body[data-state='error'] article {
 #verifyTable {
   max-height: clamp(126px, calc(92vh - 449px), 304px);
   overflow: auto;
+}
+#verifyInputs:not([hidden]) ~ #verifyTable {
+  /* Leave room for the evidence and scope alongside two visible trials. */
+  max-height: clamp(116px, calc(92vh - 528px), 304px);
 }
 #verifyTable table {
   width: 100%;

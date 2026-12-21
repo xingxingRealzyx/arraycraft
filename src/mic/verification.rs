@@ -1,7 +1,7 @@
 //! A fit uses only the first recording. The labelled holdouts are evaluated
 //! twice on identical PCM, never fed back into the steering or corrections.
 use super::{CalibrationReport, Recording, calibration, read, srp};
-use crate::{Project, catalog::Design};
+use crate::{Project, catalog::Design, pcb};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, path::Path};
@@ -63,6 +63,21 @@ pub struct Statistics {
     pub rmse_deg: f64,
 }
 
+/// A match binds this run to the exact three JSON inputs, independently of
+/// the error verdict and of the checks against the project's own snapshot.
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PcbCheck {
+    Unmapped,
+    Unchecked,
+    Matched {
+        current_revision: u64,
+        placement_file_sha256: String,
+        model_file_sha256: String,
+        capture_file_sha256: String,
+    },
+}
+
 #[derive(Debug, Serialize)]
 pub struct VerificationReport {
     pub format: &'static str,
@@ -70,6 +85,8 @@ pub struct VerificationReport {
     pub source: Source,
     pub channels: Vec<String>,
     pub pcb_matches: Option<bool>,
+    pub pcb_check: PcbCheck,
+    pub hardware_validation: &'static str,
     pub wiring: wiring::Wiring,
     pub original_design: Design,
     pub calibration: CalibrationReport,
@@ -152,6 +169,32 @@ fn verdict(ambiguous: bool, error: f64, limit: Option<f64>) -> Verdict {
         Some(max) if error.abs() > max => Verdict::Fail,
         _ => Verdict::Pass,
     }
+}
+
+/// Check independent acquisition records before opening any WAV. Only hash
+/// the actual bytes parsed by this call. Do not reopen paths to get evidence.
+pub fn verify_with_pcb(
+    request: VerificationRequest,
+    calibration_path: &Path,
+    files: &[&Path],
+    [placement, model, capture]: [&[u8]; 3],
+) -> Result<VerificationReport, String> {
+    let parse = |e: serde_json::Error| format!("读取 JSON 失败 · {e}");
+    let mapping = pcb::check_capture(
+        &request.design,
+        &serde_json::from_slice(placement).map_err(parse)?,
+        &serde_json::from_slice(model).map_err(parse)?,
+        &serde_json::from_slice(capture).map_err(parse)?,
+    )?;
+    let check = PcbCheck::Matched {
+        current_revision: mapping.current_revision,
+        placement_file_sha256: format!("{:x}", Sha256::digest(placement)),
+        model_file_sha256: format!("{:x}", Sha256::digest(model)),
+        capture_file_sha256: format!("{:x}", Sha256::digest(capture)),
+    };
+    let mut report = verify(request, calibration_path, files)?;
+    report.pcb_check = check;
+    Ok(report)
 }
 
 /// Compare horizontal single-source bearings against independently supplied
@@ -256,6 +299,12 @@ pub fn verify(
         source,
         channels,
         pcb_matches,
+        pcb_check: if design.pcb.is_some() {
+            PcbCheck::Unchecked
+        } else {
+            PcbCheck::Unmapped
+        },
+        hardware_validation: "unverified",
         wiring,
         original_design: design,
         calibration,

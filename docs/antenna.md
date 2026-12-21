@@ -31,7 +31,7 @@ python3 tests/emcraft_demo.py --demo
 
 第二条命令在新目录 `dist/EMCraft-8GHz-Demo` 生成原始贴片工程、阵列输入 `Array.json`、完整报告 `Result.json` 和 `Summary.json`。两阵元沿 X 相距 18.737028625 mm，等幅同相，+Z 方向实现增益从约 −2.478 dBi 增至 0.533 dBi，±X 相消。脚本逐点比较单元增益、双阵元复场及极化功率。这个例子未施加互耦矩阵，使用同一个独立阵元场做相干叠加。
 
-相邻的 EMCraft 仓库需已构建带 `radiation` 命令的 release 版本，并满足其 PCB FDTD 求解条件。在 ArrayCraft 仓库根目录执行以下 Python 代码，可直接通过管道验证两个程序。示例中的频率、方向、极化和幅度都来自 EMCraft 的 [patch.emcraft](https://github.com/xingxingRealzyx/emcraft/blob/main/examples/patch.emcraft) 算例。
+将 [EMCraft 源码](https://github.com/xingxingRealzyx/emcraft-public)检出到相邻的 `../emcraft` 目录，并构建带 `radiation` 命令的 release 版本。运行环境需满足其 PCB FDTD 求解条件。在 ArrayCraft 仓库根目录执行以下 Python 代码，可直接通过管道验证两个程序。示例中的频率、方向、极化和幅度都来自 EMCraft 的 [patch.emcraft](https://github.com/xingxingRealzyx/emcraft-public/blob/main/examples/patch.emcraft) 算例。
 
 ```python
 import json
@@ -71,7 +71,7 @@ print(out["peak"], out["warnings"])
 | models | 每个值是原始 radiation 数据、完整 craft.model/1 记录，或 `craft-library model ROOT ID radiation` 的 {pin,entry,model} 导出。可混用不同阵元的模型 |
 | coupling | 可选。频点、端口编号及其顺序、来源与无源复数传输矩阵，见下节 |
 
-按[公共库模型约定](https://github.com/xingxingRealzyx/pcbcraft-library/blob/main/models/README.md)，每个阵元有 phase_center_mm 和 fields。每行含 hz、azimuth_deg、elevation_deg、e_theta_v_m、e_phi_v_m。方位从 +X 转向 +Y，范围 [0,360)°。仰角从 XY 面朝 +Z 增大，范围 [−90,90]°。θ 是从 +Z 量起的极角，φ 是方位角。电场为 exp(+jωt) 约定下、1 W 入射、1 m 参考距离的复峰值，按 [实部, 虚部] 编码，单位 V/m。来源、参考阻抗和相位参考须在阵元间兼容。
+按阵元模型约定，每个阵元有 phase_center_mm 和 fields。每行含 hz、azimuth_deg、elevation_deg、e_theta_v_m、e_phi_v_m。方位从 +X 转向 +Y，范围 [0,360)°。仰角从 XY 面朝 +Z 增大，范围 [−90,90]°。θ 是从 +Z 量起的极角，φ 是方位角。电场为 exp(+jωt) 约定下、1 W 入射、1 m 参考距离的复峰值，按 [实部, 虚部] 编码，单位 V/m。来源、参考阻抗和相位参考须在阵元间兼容。
 
 输入会检查频率、角度、重复样点和极化分量完整性。选择频率后，首个阵元的方向顺序决定结果顺序。其他阵元按旋转后的全局方位与仰角匹配，使用十亿分之一度的角度键，不插值，不跨频率补值。每频点最多 32768 个方向，阵元数与方向数的乘积不超过 400 万。只支持平面内旋转。如需不同倾斜、镜像或俯仰安装，请先导出已正确变换坐标与极化的复场。
 

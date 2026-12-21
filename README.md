@@ -1,12 +1,14 @@
 # ArrayCraft
 
+[GPL-3.0-only](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [官网](https://pcbcraft.ai/) · [PCBCraft](https://github.com/xingxingRealzyx/pcbcraft-public) · [EMCraft](https://github.com/xingxingRealzyx/emcraft-public) · [CircuitCraft](https://github.com/xingxingRealzyx/circuitcraft)
+
 设计阵列几何，用录音检验麦克风定位，或用复电场分析天线波束与极化。桌面工作台和命令行共用 Rust 计算代码。工程、音频与结果均保留在本地。
 
 点击工具栏导出按钮左侧的调节图标，或按 `⌘,` 打开[外观与语言](docs/design/README.md#09-外观与语言)。浅色、深色、跟随系统和简体中文、English 均可即时切换。偏好按应用保存在本机，不写入工程，也不会触发重新计算。
 
 ## 当前进展与后续计划
 
-**0.4.0 · 内测**（2026-12-19）。新增独立录音复验和天线阵列复远场分析。[套件规划](https://github.com/xingxingRealzyx/pcbcraft-site#套件进展与发布计划)单独记录已发布版本。
+**0.4.0 · 内测**（2026-12-19）。新增独立录音复验和天线阵列复远场分析。
 
 | 用途 | 当前能力与边界 |
 | --- | --- |
@@ -14,7 +16,7 @@
 | 麦克风阵列 | 支持 [PCB 声孔映射](docs/pcb.md)、[通道校准](docs/calibration.md)、[MVDR 和 MUSIC](docs/spatial.md)。单声源录音定位支持 2–32 个同步声道。支持[多方位校准复验与接线诊断](docs/verification.md)，已用[公开线阵实录](docs/measured.md)检查镜像歧义。自制板仍待测量。 |
 | 天线及其他阵列 | 可导入 EMCraft 的单端口复场或自定义[天线阵列请求](docs/antenna.md)，按安装位置、旋转和复激励计算共极化、交叉极化与实现增益。支持外部无源传输矩阵。 |
 
-- **P2 验证实物。** 跟进公共库中 [MP34DT06JTR 候选器件](https://github.com/xingxingRealzyx/pcbcraft-library/tree/main/sources/STMicroelectronics/MP34DT06JTR/r1)的复核。正式发布后，用真实多麦板验证声孔与声道映射，并用已知方位录音比较校准前后的定位误差。
+- **P2 验证实物。** 跟进公共库中 MP34DT06JTR 候选器件的复核。正式发布后，用真实多麦板验证声孔与声道映射，并用已知方位录音比较校准前后的定位误差。
 - **P3 扩展阵列类型。** 继续验证 EMCraft 多端口嵌入方向图、全波互耦与暗室数据，再扩展扬声器和超声波的阵元模型。
 - **P4 验证分发流程。** 检查桌面端和 CLI 的安装、离线示例、升级回退及跨平台一致性。
 
@@ -133,3 +135,9 @@ ARRAYCRAFT_TEST_THEME=dark ARRAYCRAFT_TEST_TRANSLATIONS=1 node tests/ui.cjs
 若已生成双源示例，设置环境变量 `ARRAYCRAFT_SPATIAL_DEMO="$PWD/dist/Spatial-6Mic-Demo"` 可额外核对两种方位谱的峰值，并逐字节比对界面和命令行导出的 WAV。
 
 设置 `ARRAYCRAFT_VERIFICATION_DEMO="$PWD/dist/Verification-6Mic-Demo"` 可逐字段比较工作台与命令行的六麦复验结果。设置 `ARRAYCRAFT_ANTENNA_DEMO="$PWD/dist/EMCraft-8GHz-Demo"` 可核对 2664 点阵列报告和极点显示。可选的[实录回归](docs/measured.md)需要单独下载作者数据。
+
+## 许可证
+
+Copyright © 2026 ArrayCraft contributors
+
+本项目自研代码采用 [GNU General Public License 第 3 版](LICENSE)，仅限此版本（SPDX `GPL-3.0-only`）。软件按现状提供，不附带任何担保。第三方依赖和素材保留各自的许可与署名，详见[第三方声明](THIRD_PARTY_NOTICES.md)。单独获取的器件库、厂商模型和外部数据集不在本项目的授权范围内。

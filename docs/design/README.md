@@ -2,7 +2,7 @@
 
 在 macOS 应用菜单中选择「ArrayCraft → 检查更新…」。内部预览包支持在线检查，也能选择本地签名更新目录。确认安装前先保存工程、退出主程序，再从访达打开更新后的应用。开发构建若没有更新工具，会提示使用完整的套件包。
 
-[三款应用共用的 FigCraft 更新设计稿](https://github.com/xingxingRealzyx/pcbcraft/blob/feat/design-workbench/docs/ui-ux/PCBCraft-Updater.figcraft) · [入口与十种状态预览](https://github.com/xingxingRealzyx/pcbcraft/blob/feat/design-workbench/docs/ui-ux/PCBCraft-Updater.png) · [操作说明](https://github.com/xingxingRealzyx/pcbcraft/blob/feat/design-workbench/docs/ui-ux/Workbench.md#套件更新)。
+[三款应用共用的 FigCraft 更新设计稿](https://github.com/xingxingRealzyx/pcbcraft-public/blob/main/docs/ui-ux/PCBCraft-Updater.figcraft) · [入口与十种状态预览](https://github.com/xingxingRealzyx/pcbcraft-public/blob/main/docs/ui-ux/PCBCraft-Updater.png) · [操作说明](https://github.com/xingxingRealzyx/pcbcraft-public/blob/main/docs/ui-ux/Workbench.md#套件更新)。
 
 [ArrayCraft.figcraft](ArrayCraft.figcraft) 是一个 FigCraft 原生文件，含七个可独立编辑的页面，基准内容区 1440 × 900。图中为设计示意，工程和仿真数据以应用运行结果为准。
 

@@ -1,14 +1,31 @@
 # ArrayCraft
 
+[English](README.en.md) · [安装与校验](INSTALL.md) · [GitHub Releases](https://github.com/xingxingRealzyx/arraycraft/releases) · [贡献指南](CONTRIBUTING.md)
+
 [GPL-3.0-only](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [官网](https://pcbcraft.ai/) · [PCBCraft](https://github.com/xingxingRealzyx/pcbcraft-public) · [EMCraft](https://github.com/xingxingRealzyx/emcraft-public) · [CircuitCraft](https://github.com/xingxingRealzyx/circuitcraft)
 
 设计阵列几何，用录音检验麦克风定位，或用复电场分析天线波束与极化。桌面工作台和命令行共用 Rust 计算代码。工程、音频与结果均保留在本地。
+
+## 从源码分析六麦圆阵
+
+使用 Git 和 Rust 1.88 或更高版本。本仓库的 `main` 是公开开发主线。首次构建会下载依赖，下面的示例无需访问私有器件库。Apple 芯片 Mac 可按[安装指南](INSTALL.md)使用公开预览包。
+
+```sh
+git clone https://github.com/xingxingRealzyx/arraycraft.git
+cd arraycraft
+cargo build --release --locked
+target/release/arraycraft analyze examples/six-mic.arraycraft > target/six-mic.json
+```
+
+在 `target/six-mic.json` 中查看 `peak_deg`、`beamwidth_deg` 和 `sidelobe_db`。这个 4 kHz 理想圆阵的水平主瓣指向 **0°**，半功率宽度约 71.61°，最高副瓣约 −6.73 dB。
+
+## 桌面工作台
 
 点击工具栏导出按钮左侧的调节图标，或按 `⌘,` 打开[外观与语言](docs/design/README.md#09-外观与语言)。浅色、深色、跟随系统和简体中文、English 均可即时切换。偏好按应用保存在本机，不写入工程，也不会触发重新计算。
 
 ## 当前进展与后续计划
 
-**0.4.0 · 内测**（2026-12-19）。新增独立录音复验和天线阵列复远场分析。
+**0.4.0 · 公开预览**。新增独立录音复验和天线阵列复远场分析。
 
 | 用途 | 当前能力与边界 |
 | --- | --- |
@@ -20,9 +37,9 @@
 - **P3 扩展阵列类型。** 继续验证 EMCraft 多端口嵌入方向图、全波互耦与暗室数据，再扩展扬声器和超声波的阵元模型。
 - **P4 验证分发流程。** 检查桌面端和 CLI 的安装、离线示例、升级回退及跨平台一致性。
 
-## 快速试用
+## 构建工作台并试用合成录音
 
-在 macOS 13 或更高版本上准备 Rust 1.88+、Xcode 命令行工具和 Python 3。以下命令从仓库根目录运行。首次构建需要获取 Cargo.lock 中锁定的依赖。
+在 macOS 13 或更高版本上准备 Rust 1.88+、Xcode 命令行工具和 Python 3.10 或更高版本。以下命令从仓库根目录运行。首次构建需要获取 Cargo.lock 中锁定的依赖。
 
 ```sh
 app/build.sh
@@ -87,13 +104,14 @@ printf '%s\n' '{"kind":"grid","rows":2,"cols":3,"spacing_mm":15}' | "$bin" geome
 
 绑定麦克风型号后，在「阵元模型 → 从 PCB 导入」选择 PCBCraft 导出的贴装 JSON。按 WAV 实际顺序排列位号并确认，工作台会同时变换顶底面的声孔和声轴。CLI 使用 `arraycraft pcb`，详见[操作步骤、坐标约定和无头示例](docs/pcb.md)。复用通道校正前，可用 `pcb-check` [核对当前板图、型号和采集顺序](docs/pcb.md#复核当前板图与采集配置)，录音和固件命令可用 `--check-pcb` 同步检查。
 
-## 公共库
+## 可选的器件库模型
 
-PCBCraft-Library 维护器件与可选模型。PCBCraft 使用符号与封装，CircuitCraft 和 EMCraft 可通过公共库 SDK 提取标称元件参数。ArrayCraft 读取 `craft.microphone/1` 快照，独立工程无需安装另外三款软件。缺少型号数据时可直接使用理想阵元实验。
+PCBCraft-Library 是单独维护的私有仓库，器件和厂商模型不随本项目发布。PCBCraft 使用符号与封装，CircuitCraft 和 EMCraft 可通过公共库 SDK 提取标称元件参数。ArrayCraft 读取 `craft.microphone/1` 快照，独立工程无需安装另外三款软件。缺少型号数据时可直接使用理想阵元实验。
 
-已复核的麦克风可由公共库命令 `craft-library microphone ROOT ID` 导出。工作台的「导入模型文件」或下列 CLI 步骤将同一型号绑定到所有通道。绑定保留现有声孔位置、权重与通道修正，采用型号的方向性和初始声轴。装配旋转可在通道中调整。模型内的声孔偏移相对封装原点，不能再叠加到声孔坐标上。
+有权访问私有库及 SDK 时，已复核的麦克风可由命令 `craft-library microphone ROOT ID` 导出。工作台的「导入模型文件」或下列 CLI 步骤将同一型号绑定到所有通道。绑定保留现有声孔位置、权重与通道修正，采用型号的方向性和初始声轴。装配旋转可在通道中调整。模型内的声孔偏移相对封装原点，不能再叠加到声孔坐标上。
 
 ```sh
+bin=target/release/arraycraft
 "$bin" profile microphone.json
 "$bin" bind examples/six-mic.arraycraft microphone.json > target/bound.arraycraft
 "$bin" analyze target/bound.arraycraft > target/bound.json
